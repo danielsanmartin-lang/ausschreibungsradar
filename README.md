@@ -1,456 +1,285 @@
 # Ausschreibungsradar
 
-Findet öffentliche Ausschreibungen aus Deutschland zu **Security-Awareness,
-Phishing-Simulation, Schulungen und E-Mail-Sicherheit** — dazu Cybersicherheit im
-weiteren Sinne (SOC, Informationssicherheit, ISMS, BSI IT-Grundschutz) — und legt sie in
-einen Posteingang, in dem man sie abarbeiten kann.
+Findet öffentliche Ausschreibungen aus Deutschland zu **Security Awareness,
+Phishing-Simulation, Schulungen und E-Mail-Sicherheit** und legt sie in einen
+Posteingang, den du abarbeiten kannst. Dazu kommt der Blick auf den Markt: wer gewinnt,
+welche Verträge bald enden und wann neu ausgeschrieben wird.
 
-Es hängt an keinem CRM und an keinen fremden Notizen. Alles lebt in diesem Ordner: man
-kann ihn kopieren, per AirDrop weitergeben oder in ein Repository legen, und er
-funktioniert auf jedem Mac gleich.
+Es hängt an keinem CRM und an keinen fremden Notizen. Alles lebt in diesem Ordner, ohne
+Konto, ohne Schlüssel und ohne Abhängigkeiten außer Python.
 
-> **Zur Sprache.** Die Oberfläche, die Suchprofile und alles, was man am Bildschirm
-> liest, sind auf Deutsch. Der Quelltext und seine Kommentare sind auf Spanisch
-> geblieben, und das ist Absicht: dieses Projekt ist ein Fork des spanischen
-> `licitaciones-radar`, und so lassen sich Korrekturen weiter zwischen beiden hin- und
-> herschieben. Wer den Code liest, findet dort auch die Messungen, aus denen jede
-> Entscheidung stammt.
+> **Zur Sprache.** Die Oberfläche, die Suchprofile und alles, was du am Bildschirm liest,
+> sind auf Deutsch. Der Quelltext, seine Kommentare und die Namen der Befehle sind
+> spanisch geblieben: Dieses Projekt ist die deutsche Fassung von `licitaciones-radar`,
+> und so lassen sich Verbesserungen zwischen beiden übernehmen. Zahlen in den
+> Kommentaren, die von PLACSP oder Katalonien sprechen, wurden an den spanischen Daten
+> gemessen.
 
 ---
 
-## In 30 Sekunden loslegen
+## Loslegen
 
-Doppelklick auf **`Ausschreibungsradar.app`**.
+**Als Mac-App.** Lade `Ausschreibungsradar.X.Y.Z.zip` vom
+[neuesten Release](https://github.com/danielsanmartin-lang/ausschreibungsradar/releases/latest),
+entpacke es und zieh `Ausschreibungsradar.app` in den Ordner „Programme“. Danach genügt
+ein Doppelklick, und neue Versionen installiert die App selbst.
 
-Sie öffnet sich wie jedes andere Mac-Programm: eigenes Fenster, eigenes Dock-Symbol,
-eigenes Menü. Intern startet sie den Python-Server, wartet auf seine Antwort und zeigt
-den Posteingang; das dauert zwei bis drei Sekunden. Es muss kein Terminal offen bleiben,
-und mit ⌘Q wird der Server mit beendet.
+> **Beim ersten Öffnen** blockiert macOS die App, weil sie nicht mit einem
+> Apple-Zertifikat signiert ist. Das passiert nur einmal:
+>
+> - **macOS 15 oder neuer:** Öffne die App, schließe die Meldung und geh zu
+>   Systemeinstellungen → Datenschutz & Sicherheit. Dort steht, dass
+>   „Ausschreibungsradar“ blockiert wurde: Klick auf **Dennoch öffnen**.
+> - **macOS 13 oder 14:** Rechtsklick auf die App → **Öffnen**, dann bestätigen.
 
-**Die App trägt das Programm in sich** — `radar/`, `web/` und die Zertifikate liegen in
-`Contents/Resources` — also ist sie **eine einzige Datei von 1,8 MB**, die man nach
-Programme ziehen, zippen und verschicken kann. Auf dem anderen Mac braucht es nur
-Python 3.9 oder neuer.
+**Aus dem Quelltext.** Ein Doppelklick auf `start.command` ruft Neues ab und öffnet den
+Posteingang im Browser. Oder im Terminal:
 
-Falls sie fehlt, ist sie in einer Sekunde gebaut:
+```bash
+python3 radar.py serve
+```
+
+Die Mac-App baust du daraus so:
 
 ```bash
 python3 herramientas/construir_app.py
 ```
 
-**`start.command`** gibt es weiterhin und tut dasselbe ohne eigenes Fenster: es lädt die
-Neuigkeiten und öffnet den Posteingang im Browser. Das ist der Weg, den man nimmt, wenn
-etwas schiefläuft, denn er erzählt im Terminal mit, was er gerade tut.
+Voraussetzung ist **Python 3.9 oder neuer** (python.org oder `brew install python3`).
+macOS bringt es nicht mehr von Haus aus mit.
 
-> **Beim ersten Mal ist macOS misstrauisch.** Die App ist nicht mit einem
-> Apple-Zertifikat signiert — das kostet 99 $ im Jahr und lohnt für ein internes Werkzeug
-> nicht —, also verweigert das System bei einem Download aus GitHub den Doppelklick. Das
-> löst man einmalig: **Rechtsklick auf die App → Öffnen**, dann bestätigen. Danach geht
-> sie normal auf. Wer lieber das Terminal nimmt:
->
-> ```bash
-> xattr -dr com.apple.quarantine "Ausschreibungsradar.app"
-> ```
->
-> Wer sie sich mit dem Befehl oben selbst baut, hat das Problem gar nicht.
+### Das erste Mal
 
-Wer lieber alles im Terminal macht:
+Eine neue Installation baut die Daten in zwei Schritten auf:
 
-```bash
-python3 radar.py ingest && python3 radar.py serve
-```
+| # | Schritt | Was er bringt | Download |
+|---|---|---|---|
+| 1 | **Was gerade läuft** | der laufende und der vorige Monat | rund 300 MB, ein bis zwei Minuten Verarbeitung |
+| 2 | **Zwei Jahre Historie** | rund 500.000 Bekanntmachungen für Vertragsenden, Auftragnehmer und Auswertung | rund 3,3 GB, 15 bis 25 Minuten Verarbeitung |
 
-Voraussetzung: **Python 3.9 oder neuer**. Achtung, macOS bringt es nicht mehr mit: Apple
-hat es mit Catalina aus dem System genommen, auf einem frisch ausgepackten Mac muss man
-es also einmal installieren (python.org oder `brew install python3`).
+Nach Schritt 1 kannst du arbeiten, Schritt 2 läuft im Hintergrund weiter. Bricht er ab,
+setzt der nächste Start dort wieder an. Solange er fehlt, sind „Vertragsenden“ und
+„Auswertung“ fast leer: Sie leben von der Historie. Rechne für Datenbank und Cache mit rund
+6 GB Platz (hochgerechnet aus zwei Monaten).
+
+Danach sucht die App bei jedem Öffnen und, solange sie läuft, alle zwei Stunden nach
+Neuem.
 
 ### Wo deine Daten liegen
 
-| Was | Wo |
-|---|---|
-| Datenbank | `data/ausschreibungen.db` (oder `~/Library/Application Support/Ausschreibungsradar`, wenn die App gepackt läuft) |
-| Deine Suchbegriffe | `config/suchprofile.json` — **wird nie versioniert und nie von einem Update überschrieben** |
-| Archiv-Cache | `data/cache/` — reine Downloads, kann man jederzeit löschen |
-
-Ein Update tauscht nur den Programmcode. Datenbank, Bearbeitungsstand und Suchbegriffe
-bleiben unangetastet.
-
----
-
-## Das erste Mal
-
-Eine frische Installation kann sich das Archiv nicht selbst holen: ohne Cursor lädt der
-Konnektor nur ein kurzes Tagesfenster, und sobald dieser Cursor geschrieben ist, schaut
-der tägliche Abruf — zu Recht — nur noch nach vorn. Deshalb gibt es die Erstbefüllung,
-in **zwei Schritten**, vom billigsten zum teuersten:
-
-| # | Schritt | Was er bringt | Kosten |
-|---|---|---|---|
-| 1 | **Was gerade läuft** | der laufende und der vorige Monat | ~260 MB, ~1 Minute |
-| 2 | **Zwei Jahre Historie** | rund 500.000 Bekanntmachungen: füllt Vertragsenden, Auftragnehmer und Auswertung | ~3,3 GB, 15–25 Minuten |
-
-**Das muss niemand anstoßen.** Beim Öffnen sieht die Anwendung nach, welche Schritte
-fehlen, und lädt sie im Hintergrund nach. Schritt 1 reicht, um sofort zu arbeiten; die
-anderen laufen weiter, während man schon im Posteingang ist. Oben zeigt eine Leiste, wo
-sie gerade sind, was der Schritt kostet und einen Knopf zum Abbrechen — was schon
-geladen ist, bleibt im Cache, ein Abbruch kostet also nichts.
-
-Von Hand geht es natürlich auch:
-
-```bash
-python3 radar.py ingest --primera-carga              # beide
-python3 radar.py ingest --primera-carga --etapas 2   # nur die Historie
-```
-
-### Drei Jahre statt zwei
-
-Ab Werk reicht das Archiv **zwei Jahre** zurück. Das deckt den üblichen Vertragszyklus
-ab, und es ist die Grenze, ab der sich Plattenplatz und Wartezeit nicht mehr von selbst
-rechtfertigen.
-
-Wer weiter zurück will, findet den Knopf in der Anwendung selbst, unter «Was dieser Radar
-abdeckt – und was nicht»: **Auf 3 Jahre erweitern**. Er sagt vorher, was er kostet — rund
-1,6 GB und 8 bis 12 Minuten pro zusätzlichem Jahr, und der Platz bleibt danach belegt —
-und fragt nach. Nichts davon passiert von allein: ohne diesen Knopf bleibt es bei zwei
-Jahren.
-
-Danach lädt nur der Historien-Schritt neu, im Hintergrund, und auch der nur die Monate,
-die noch fehlen: was schon im Cache liegt, wird nicht zweimal geholt. Der Posteingang
-bleibt währenddessen benutzbar. Bricht der Abruf ab, gilt der Schritt als offen und das
-nächste Öffnen nimmt ihn wieder auf.
-
-Auf der Kommandozeile ist es dieselbe Einstellung — sie wird gespeichert, ein späterer
-Abruf ohne `--meses` schrumpft das Archiv also nicht wieder:
-
-```bash
-python3 radar.py ingest --primera-carga --etapas 2 --meses 36
-```
-
-Mehr als 36 Monate nimmt weder der Knopf noch die Kommandozeile an. Nicht aus Prinzip:
-so weit zurück ist die Abdeckung des Bekanntmachungsservice noch lückenhaft (die
-Veröffentlichungspflicht nach VgV §10a Abs. 5 gilt erst seit dem 25.10.2023), und ein
-Archiv, das behauptet vollständig zu sein und es nicht ist, ist schlechter als ein
-kurzes.
-
-### Und danach: sie hält sich selbst aktuell
-
-Dieselbe Prüfung beim Öffnen deckt den Alltag ab. Sind alle Schritte erledigt und der
-letzte erfolgreiche Abruf älter als **20 Stunden**, wird im Hintergrund abgerufen.
-
-Warum 20 und nicht 24: wer die Anwendung jeden Morgen zur selben Zeit öffnet, öffnet sie
-mal fünf Minuten früher — und mit 24 Stunden würde ein ganzer Tag übersprungen.
-
-Damit ist `radar.py programar` (die launchd-Aufgabe) optional: sie lohnt nur, wenn die
-Daten auch dann frisch sein sollen, wenn man die Anwendung tagelang nicht öffnet. Wer das
-Nachladen beim Öffnen nicht will:
-
-```bash
-python3 radar.py serve --sin-autocarga
-```
-
-Beide Schritte laden **zwei Formate**: den OCDS-Export und das eForms-XML. Das ist der
-Grund für die 3,3 GB, und es lohnt sich — warum, steht unten unter «Die Quelle».
-
-**Gemessen**, nicht geschätzt: Schritt 1 brauchte 50 Sekunden für 35.286
-Bekanntmachungen, die ganze Erstbefüllung rund 10 Minuten für 575.230. Danach liegt die
-Datenbank bei rund 3,6 GB und der Cache bei rund 1,1 GB. Wie lange die Downloads dauern, hängt an deiner Leitung; die Verarbeitung
-hängt nur an der Maschine — rund 700 Bekanntmachungen pro Sekunde.
-
-Bricht ein Download ab, wird er mehrfach automatisch wiederholt, mit wachsenden
-Wartezeiten. Und weil nur **abgeschlossene** Zeiträume zwischengespeichert werden —
-ein beendeter Monat, ein beendeter Tag —, kann ein halb geladener Zeitraum nie
-dauerhaft im Cache landen.
-
----
-
-## Die Quelle
-
-Alles kommt aus **einem** Dienst: dem **Bekanntmachungsservice** des Beschaffungsamts
-des BMI, `oeffentlichevergabe.de`. Kein Schlüssel, keine Registrierung, keine Quote,
-Lizenz **CC0**.
-
-Das ist der entscheidende Unterschied zu Spanien, wo dasselbe Werkzeug zwei Konnektoren
-und 5 GB Download braucht: seit dem 25.10.2023 ist die Veröffentlichung dort oberhalb
-der EU-Schwellenwerte **gesetzlich vorgeschrieben** (VgV §10a Abs. 5), und unterhalb der
-Schwelle laufen die großen Plattformen ohnehin mit auf — DTVP, evergabe-online,
-evergabe.de, RIB, subreport, die Vergabemarktplätze der Länder, Autobahn GmbH, Deutsche
-Bahn — dazu die Übernahme aus service.bund.de.
-
-**Es werden zwei Formate geladen, und das kostet 2,3 GB extra.** Der OCDS-Export ist
-bequem — normalisiert, ein JSON je Bekanntmachung —, aber er lässt drei Dinge weg, die
-im eForms-XML stehen. Alles gemessen an einem ganzen Tag:
-
-| | im OCDS | im eForms |
+| Was | Aus diesem Ordner gestartet | Als Mac-App |
 |---|---|---|
-| **Angebotsfrist** | 0 von 857 | 420 von 857 (83 % der laufenden Verfahren) |
-| **Zuschlagspreis** | 50 von 314 Zuschlägen (15 %) | 231 von 314 (**73 %**), als `PayableAmount` |
-| **Geschäftszeichen** | nirgends | in allen nativen eForms-DE |
+| Datenbank und Cache | `data/` | `~/Library/Application Support/Ausschreibungsradar/data/` |
+| Deine Suchbegriffe | `config/suchprofile.json` | `~/Library/Application Support/Ausschreibungsradar/config/suchprofile.json` |
 
-Der Zuschlagspreis ist der Grund, warum eForms auch für die ganze Historie geladen wird
-und nicht nur für das jüngste Fenster: Zuschläge sammeln sich über die zwei Jahre an, und
-ohne sie steht die Auftragnehmer-Liste fast durchgehend auf 0 € und dem Block
-«Preisabschlag» fehlt die Vergleichszahl.
+Beides wird nie versioniert und von keinem Update überschrieben. Eine Datenbank der
+Version 1.0.0 öffnet diese Version direkt; Bearbeitungsstände und Notizen bleiben
+erhalten.
 
-Das dritte Format, `ocds2`, wäre mit 0,8 GB billiger, deckt aber nur die Hälfte der
-Bekanntmachungen ab — unterm Strich rund 41 % der Zuschlagspreise statt 73 %.
+Eine App, die auf diesem Mac schon einmal **aus diesem Ordner** gestartet wurde, merkt
+ihn sich: Auch wenn du sie danach nach „Programme“ ziehst, nutzt sie weiter diesen Ordner
+und seine Datenbank. So vergisst sie ihn wieder:
 
-**TED** (das EU-Amtsblatt) ist als Konnektor vorhanden, aber **standardmäßig aus**: für
-Deutschland bringt es keine neuen Datensätze und erzwingt nur, zwei fast deckungsgleiche
-Quellen abzugleichen. Einschalten mit `--fuente ted`.
+```bash
+defaults delete app.zepo.ausschreibungsradar carpetaProyecto
+```
+
+### Updates
+
+Die App aktualisiert sich selbst. Bei jedem Öffnen fragt sie GitHub nach dem neuesten
+veröffentlichten Release. Ist es neuer, lädt sie es, prüft es, startet neu und zeigt, was
+sich geändert hat. Datenbank, Bearbeitungsstände, Notizen und Suchbegriffe bleiben
+unberührt.
+
+- **App in „Programme“:** Sie lädt die App, die am Release hängt, vergleicht sie mit dem
+  SHA-256 von GitHub und tauscht sich beim Neustart aus. Darf dein Benutzer dort nicht
+  schreiben, sagt sie es und versucht es am nächsten Tag wieder.
+- **Dieser Ordner:** Sie ersetzt den Programmcode und hebt den alten auf, bis die neue
+  Version sauber gestartet ist.
+- **Ohne Internet** läuft die vorhandene Version einfach weiter.
+
+**Von 1.0.0 aus** muss die Mac-App einmal von Hand ersetzt werden, denn 1.0.0 kann sich
+noch nicht selbst austauschen.
 
 ---
 
-## Wie man es benutzt
+## Die Quellen
 
-### Die Zahlen oben
-
-| Kennzahl | Was sie zählt |
+| Quelle | Rolle |
 |---|---|
-| **laufend** | offene Verfahren, deren Frist noch nicht abgelaufen ist |
-| **Frist ≤7 T** | was diese Woche schließt |
-| **ungeprüft** | noch nicht angesehen |
-| **beobachtet** | auf „Beobachten“ gesetzt |
-| **Treffer** | alles, was zu einem Suchprofil passt |
+| **Bekanntmachungsservice** (`oeffentlichevergabe.de`, Beschaffungsamt des BMI) | die Hauptquelle; frei, ohne Schlüssel, Lizenz CC0 |
+| **TED** (EU-Amtsblatt, Search API v3) | vorhanden, aber ab Werk aus: Es bringt für Deutschland kaum Neues |
 
-Ein Klick auf eine Kennzahl filtert den Posteingang danach.
+Oberhalb der EU-Schwellenwerte ist die Veröffentlichung im Bekanntmachungsservice seit dem
+25.10.2023 Pflicht (§ 10a VgV). Darunter liefern viele Plattformen der Länder und
+Kommunen zu.
 
-### Posteingang
+Der Konnektor lädt jeden Zeitraum in **zwei Formaten** und führt sie zusammen. Der
+OCDS-Export ist bequem, lässt aber weg, was im eForms-XML steht: die Angebotsfrist, das
+Geschäftszeichen, die meisten Zuschlagswerte, die Zahl der Angebote, die
+Zuschlagskriterien, Verlängerungen und die Kontakte der Vergabestelle.
 
-Eine Karte je **Vorgang**, nicht je Bekanntmachung: Ausschreibung, Korrektur und
-Zuschlag desselben Verfahrens werden zusammengefasst. Möglich wird das durch die `ocid`
-des Dienstes, einen echten Vorgangsidentifikator — in Spanien muss dieselbe Gruppierung
-über Heuristik auf Aktenzeichen und Titel laufen.
+Der Dienst stellt nur **abgeschlossene Tage** bereit: Was heute veröffentlicht wird,
+siehst du morgen.
 
-Jede Karte zeigt in zehn Sekunden, ob sich Hinsehen lohnt: Gegenstand, Vergabestelle,
-Tage bis zum Fristende, Auftragswert, Bundesland, Verfahrensart und das Suchprofil, über
-das sie hereinkam. Ein Klick öffnet die Detailansicht mit **„Warum dieser Treffer“** —
-welcher Begriff genau gegriffen hat. Ohne diese Spur kann man das Rauschen nicht
-schärfen, und das Rauschen ist das, was Leute nach zwei Wochen aufhören lässt, ein
-Werkzeug zu öffnen.
+TED einmal mit abfragen:
 
-**Bearbeitungsstatus** gilt für den ganzen Vorgang: „Verworfen“ auf einer Karte nimmt
-auch die Korrektur und den Zuschlag mit heraus, und ein Anschlusshinweis, der morgen zum
-selben Vorgang kommt, erbt die Entscheidung.
+```bash
+python3 radar.py ingest --fuente ted --reiniciar-cursor --dias 365
+```
 
-### Vertragsenden
+---
 
-Laufende Verträge, die bald auslaufen. Die Liste für den Anruf, **bevor** die neue
-Ausschreibung herausgeht.
+## Was die App zeigt
 
-Das Enddatum ist **errechnet**, nicht veröffentlicht: aus Vertragsbeginn beziehungsweise
-Zuschlagsdatum plus Laufzeit. Wo sich nichts errechnen lässt, bleibt es leer — lieber
-kein Datum als ein erfundenes, auf dessen Grundlage man jemanden anruft.
+- **Heute:** vorgemerkte Anrufe, Änderungen an Beobachtetem, ablaufende Fristen und
+  baldige Neuausschreibungen.
+- **Posteingang:** was zu deinen Suchprofilen passt, eine Karte je Vorgang. Jede Karte
+  sagt, warum sie da ist. „Beobachten“, „Abgegeben“ und „Verwerfen“ gelten für den ganzen
+  Vorgang, also auch für spätere Korrekturen und den Zuschlag.
+- **Überblick:** was seit dem letzten Abruf, der letzten Woche oder dem letzten Monat neu
+  ist.
+- **Weitere Ausschreibungen:** alles, was nicht zu deinen Profilen passt, nach Themen
+  geordnet (Cybersicherheit, Cloud, KI, Software, Hardware, Netzwerk …).
+- **Dynamische Systeme:** Dynamische Beschaffungssysteme für Cybersicherheit, in die du
+  dich noch aufnehmen lassen kannst.
+- **Beobachtet:** deine Auswahl, mit Hinweisen zu Fristen, Unterlagen und Zuschlägen.
+- **Vertragsenden:** vergebene Verträge, die bald enden, für den Anruf vor der neuen
+  Ausschreibung. Ist das Enddatum errechnet, steht „geschätzt“ oder „ungefähr“ dabei.
+- **Auftragnehmer** und **Vergabestellen:** Ranglisten mit einem Profil je Unternehmen und
+  Stelle, Favoriten und Partnern. `GmbH`, `GmbH & Co. KG`, `ARGE` und andere
+  Schreibweisen einer Firma zählen zusammen.
+- **Auswertung:** Auftragswerte, Preisabschläge, Zahl der Angebote, Fristen und Laufzeiten,
+  dazu eine Karte der Bundesländer. Jede Zahl lässt sich anklicken und zeigt ihre
+  Vorgänge.
 
-### Auftragnehmer
-
-Wer diese Aufträge bekommt. Schreibvarianten derselben Firma werden zusammengefasst
-(`GmbH`, `GmbH & Co. KG`, `ARGE`, `UG haftungsbeschränkt` …). Das `&` mitzubehandeln ist
-dabei kein Detail: es steckt in der Hälfte der deutschen Firmierungen, und ohne das
-erscheint dieselbe Firma dreimal.
-
-Gemessen an echten Daten: von 5.818 Zuschlägen nennen nur 14 % die Firma unter
-`awards[].suppliers`, aber 92 % unter `parties` mit der Rolle `supplier`. Wer nur das
-Erste liest, bekommt eine zu 3 % gefüllte Liste und hält Deutschland für intransparent.
-
-### Auswertung
-
-Die Muster dieses Marktes, nicht der Stand von heute: wann veröffentlicht wird, zu
-welchen Preisen zugeschlagen wird, wie lange Entscheidungen dauern, wer wiederholt
-einkauft, unter welchen CPV-Codes das eigene Produkt läuft.
-
-Eine Einschränkung, die man kennen muss: **die meisten Bekanntmachungen nennen keinen
-Auftragswert.** In Deutschland gibt es keine allgemeine Pflicht dazu, weder ober- noch
-unterhalb der Schwellenwerte; in Spanien nennt ihn fast jede. Alles, was nach Geld
-sortiert, arbeitet auf dem Teil, der ihn nennt — die Fußnoten unter den Blöcken sagen
-jeweils, worauf sie gerechnet sind.
-
-Gemessen über einen ganzen Tag: der OCDS-Export nennt ihn bei **9 %** aller
-Bekanntmachungen, das eForms-XML bei **19 %** — es steht dort in Feldern, die der Export
-gar nicht abbildet (`PayableAmount`, `TotalAmount`, `EstimatedOverallContractAmount`).
-Deshalb wird eForms für den gesamten Zeitraum geladen.
-
-Bei den **Zuschlägen** ist der Unterschied noch deutlicher, und dort zählt er auch am
-meisten: 15 % im OCDS gegen **73 %** im eForms. Ohne das stünde die Auftragnehmer-Liste
-fast durchgehend auf 0 €.
-
-### Suchbegriffe
-
-Hier stehen die Wörter, die deine Suche definieren. Beim Speichern wird alles bereits
-Heruntergeladene neu bewertet, **ohne erneut zu laden**. „Vorschau“ sagt vorher, wie
-viele Treffer dazukommen und wegfallen.
+Die Listen gibt es als Excel, den Posteingang auch als CSV, Auswertung und Profile als
+PDF.
 
 ---
 
 ## Die Suche schärfen
 
-Drei Ebenen, und die Reihenfolge ist der ganze Trick:
+Unter „Suchbegriffe“ stehen die Wörter, die deine Suche definieren. „Vorschau“ sagt vor
+dem Speichern, wie viele Treffer dazukommen und wegfallen. Neu geladen wird dabei nichts.
 
 - **Eindeutige Begriffe** reichen allein: `phishing`, `dmarc`, `awareness-plattform`.
-- **Mehrdeutige Begriffe** zählen nur zusammen mit **erforderlichem Kontext** im Text:
-  `schulung` allein ist nichts, `schulung` + `it-sicherheit` ist ein Treffer.
-- **CPV-Codes** geben Punkte, nehmen aber **nie allein auf**. 80533100 ist die gesamte
-  IT-Schulung des Landes, Tabellenkalkulation inklusive.
-- **Ausschlüsse** stechen alles andere.
+- **Mehrdeutige Begriffe** zählen nur mit **erforderlichem Kontext**: `schulung` allein ist
+  nichts, `schulung` und `it-sicherheit` zusammen sind ein Treffer.
+- **CPV-Codes** geben Punkte, nehmen aber nie allein auf.
+- **Ausschlüsse** stechen alles andere. Halte sie kurz: Sammelausschreibungen bündeln oft
+  IT-Sicherheit, Brandschutz und Erste Hilfe, und `brandschutz` würde sie verstecken.
 
-### Drei Regeln, die im Deutschen anders sind
+Im Deutschen kommt es dabei auf drei Dinge an:
 
-**1. Ein Begriff greift nur am Wortanfang — und das ist hier ein Geschenk.** Der
-Bindestrich zählt als Wortgrenze, also findet `sicherheit` auch `IT-Sicherheit` und
-`Cyber-Sicherheit`. Am Ende eines zusammengeschriebenen Kompositums greift er nicht, und
-genau dort sitzen die falschen Freunde: `Ausfallsicherheit`, `Arbeitssicherheit`,
-`Betriebssicherheitsverordnung`, `Hochwassersicherheit` fallen von selbst heraus.
-Gemessen: 13 % der Vorkommen von `sicherheit` und 9 % von `schulung` stecken in einem
-Kompositum — und es ist jedes Mal Rauschen.
-
-**2. Mehrwortbegriffe immer doppelt eintragen**, mit Leerzeichen und mit Bindestrich:
-`social engineering` findet `Social-Engineering` nicht, und umgekehrt.
-
-**3. `ausschluss` bleibt fast leer** — anders als in der spanischen Fassung, und das ist
-gemessen. Mit den naheliegenden Ausschlüssen (`arbeitssicherheit`, `ausfallsicherheit`,
-`brandschutz`) wurden 10 von 13 Testfällen richtig eingeordnet, ohne sie **12 von 13**.
-Zwei echte Treffer gingen verloren: Sammelausschreibungen für Schulungen bündeln
-IT-Sicherheit, Brandschutz und Erste Hilfe in *einer* Bekanntmachung, und genau die will
-man sehen. Ein Ausschluss greift außerdem auch nach einem Bindestrich und würde
-`IT-Sicherheitsdienstleistungen` mitnehmen.
-
-Umlaute und ß sind egal: `Maßnahmen` = `Massnahmen` = `MASSNAHMEN`, `Prüfung` =
-`Prufung`. Tippfehler ruhig stehen lassen — `phising` mit einem s steht so in
-veröffentlichten Unterlagen. Und Englisch bleibt englisch: `Awareness`, `Phishing` und
-`Penetration Test` werden in deutschen Vergabeunterlagen nicht übersetzt.
-
-### Was zu erwarten ist
-
-Über einen echten Monat (August 2026, 22.892 Bekanntmachungen) liefern die mitgelieferten
-Profile **45 Treffer, also 0,20 %** — rund zwei pro Arbeitstag. Ganz oben standen die
-beiden, die man sehen will: die `Awareness-Plattform` des IT-Dienstleistungszentrums
-Saarland und das Anti-Phishing-Projekt des BSI.
-
-Darunter gibt es Rauschen, und das ist Absicht: die Punktzahl sortiert es nach unten,
-statt es zu verstecken. Ein Filter, der nichts durchlässt, versteckt auch die Treffer.
+1. **Ein Begriff greift nur am Wortanfang.** `sicherheit` findet dank Bindestrich
+   `IT-Sicherheit`, aber nicht `Informationssicherheit`. Solche Komposita einzeln
+   eintragen.
+2. **Begriffe aus mehreren Wörtern doppelt eintragen**, mit Leerzeichen und mit
+   Bindestrich: `social engineering` findet `Social-Engineering` nicht.
+3. **Umlaute und ß sind egal:** `Maßnahmen` = `Massnahmen`, `Prüfung` = `Prufung`. Nur die
+   Schreibweise mit e (`Pruefung`) zählt als eigenes Wort.
 
 ---
 
-## Was abgedeckt ist — und was nicht
+## Was nicht abgedeckt ist
 
-**Abgedeckt:** alles oberhalb der EU-Schwellenwerte (gesetzlich verpflichtend seit dem
-25.10.2023) und ein großer Teil darunter, über die Plattformen der Länder und die
-Übernahme aus service.bund.de. Gemessen über einen Tag: 93 % der Bekanntmachungen
-bringen ein Bundesland mit, 83 % einen CPV-Code, 87 % der laufenden Verfahren eine
-Angebotsfrist, 62 % ein Geschäftszeichen.
-
-**Nicht abgedeckt:**
-
-- **Es wird nicht in den Vergabeunterlagen gesucht**, nur in Titel, Gegenstand und
-  Losbeschreibung. Bei vielen Portalen liegen die Unterlagen ohnehin erst nach
-  Registrierung vor. Eine Ausschreibung, die dein Produkt nur im Dokument nennt, taucht
-  hier nicht auf.
-- **Unterschwellige Direktaufträge** sind nicht vollständig erfasst: sie werden oft gar
-  nicht veröffentlicht, und wo doch, selten mit genug Angaben.
-- **Das Geschäftszeichen fehlt in der tiefen Historie.** Es steht nur im eForms-XML, das
-  nur für das jüngste Fenster geladen wird — und auch dort nur in den nativen eForms-DE,
-  nicht in den aus service.bund.de übernommenen (gemessen: 150/150 gegen 0/150). Die
-  Gruppierung leidet nicht darunter, die läuft über die `ocid`.
-- **Das Bundesland ist das der Vergabestelle**, nicht das des Leistungsorts. Zentrale
-  Beschaffungen des Bundes werden in Bonn gezeichnet.
+- **Vergabeunterlagen werden nicht durchsucht**, nur Titel, Auftragsgegenstand und
+  Losbeschreibungen.
+- **Unterhalb der EU-Schwellenwerte** kann etwas fehlen; Direktaufträge werden oft gar
+  nicht veröffentlicht.
+- **Viele Bekanntmachungen nennen keinen Auftragswert.** Wer nach Auftragswert filtert,
+  sieht sie nicht.
+- **Der Zuschlag kommt als eigene Bekanntmachung.** Wie lange eine Vergabestelle vom
+  Fristende bis zum Zuschlag braucht, lässt sich deshalb nur selten messen.
+- **Einige Schwellen stammen aus Spanien.** Wie ähnlich zwei Titel sein müssen, damit eine
+  Markterkundung mit ihrer Ausschreibung verknüpft wird, wurde dort gemessen und für
+  deutsche Daten noch nicht nachgemessen. Solche Verknüpfungen stehen als „wahrscheinlich“
+  oder „möglich“ da.
 
 ---
 
 ## Befehle
 
 ```bash
-python3 radar.py ingest                  # täglicher Abruf
-python3 radar.py ingest --primera-carga  # Erstbefüllung in zwei Schritten
-python3 radar.py ingest --backfill 2025  # ein bestimmtes Jahr nachladen
-python3 radar.py match                   # neu bewerten, ohne zu laden
-python3 radar.py serve                   # Posteingang auf 127.0.0.1:8812
-python3 radar.py export ziel.csv         # CSV exportieren
-python3 radar.py vencimientos            # auslaufende Verträge im Terminal
-python3 radar.py adjudicatarios          # Ranking der Auftragnehmer
-python3 radar.py estado                  # Zustand der Datenbank und des Cache
-python3 radar.py doctor                  # 13 Prüfungen, jede mit ihrer Abhilfe
-python3 radar.py programar --hora 8 --minuto 30   # täglich per launchd
-python3 radar.py actualizar              # neue Version holen, falls es eine gibt
+python3 radar.py ingest                             # Neues seit dem letzten Abruf
+python3 radar.py ingest --primera-carga             # beide Schritte der Erstbefüllung
+python3 radar.py ingest --primera-carga --etapas 2  # nur die Historie
+python3 radar.py ingest --backfill 2025             # ein bestimmtes Jahr
+python3 radar.py serve                              # App unter http://127.0.0.1:8812
+python3 radar.py match                              # Suchprofile neu auswerten
+python3 radar.py export ausschreibungen.csv         # Posteingang als CSV
+python3 radar.py vencimientos                       # Verträge, die bald enden
+python3 radar.py adjudicatarios                     # Rangliste der Auftragnehmer
+python3 radar.py estado                             # Zahlen und Zustand der Quellen
+python3 radar.py doctor                             # Selbstdiagnose
+python3 radar.py programar                          # automatischer Abruf jeden Morgen
+python3 radar.py actualizar                         # neueste Version holen
 ```
 
-`doctor` fasst nichts an: die Datenbank wird schreibgeschützt geöffnet, und jede Prüfung,
-die nicht „ok“ ist, nennt die Abhilfe.
-
----
+`python3 radar.py --help` nennt auch die übrigen.
 
 ## Wenn etwas schiefgeht
 
-| Symptom | Was dahintersteckt |
+| Was du siehst | Was hilft |
 |---|---|
-| Der Posteingang bleibt leer | Noch keine Erstbefüllung. `python3 radar.py ingest --primera-carga --etapas 1` |
-| Alte Vergaben fehlen | Das Archiv reicht zwei Jahre zurück. In der Anwendung unter «Was dieser Radar abdeckt» auf 3 Jahre erweitern |
-| „Ungültige Suche“ | Die Freitextsuche fasst jedes Wort als Phrase; Anführungszeichen im Suchfeld weglassen |
-| Der Download bricht ständig ab | Wird automatisch wiederholt. Was schon geladen ist, bleibt liegen: `radar.py estado` zeigt den Cache |
-| Die App startet nicht | Meist fehlt Python 3.9+. `start.command` sagt im Terminal, was los ist |
-| Doppelte Karten | `python3 radar.py match` neu laufen lassen; die Gruppierung wird beim Speichern gesetzt |
-| Nichts passt mehr nach dem Bearbeiten der Begriffe | „Vorschau“ vor dem Speichern sagt vorher, wie viel wegfällt. `config/suchprofile.vorherige.json` ist die letzte Kopie |
+| Der Posteingang ist leer | Die Erstbefüllung fehlt: `python3 radar.py ingest --primera-carga --etapas 1` |
+| „Vertragsenden“ und „Auswertung“ sind fast leer | Schritt 2 fehlt noch: `python3 radar.py ingest --primera-carga --etapas 2` |
+| Eine Quelle meldet einen Fehler | `python3 radar.py doctor` prüft Zertifikate, Netz, Datenbank und Cache und nennt die Abhilfe |
+| Ein Download bricht ab | Nichts tun: Er wird wiederholt und setzt dort an, wo er stand |
+| Die App startet nicht | Meist fehlt Python. `start.command` sagt im Terminal, was los ist |
 
 ---
 
 ## Wie es gebaut ist
 
-Reine Standardbibliothek. Keine Abhängigkeiten, kein Build, keine Konten. Was es gibt:
+Reine Standardbibliothek, dazu HTML, CSS und JavaScript ohne Framework und ohne Build.
 
 ```
-radar.py                     Kommandozeile
-radar/
-  sources/oeffentlichevergabe.py   Konnektor: OCDS + eForms, Cache nach Zeiträumen
-  sources/ted.py                   EU-Amtsblatt (standardmäßig aus)
-  sources/base.py                  Quellen-Protokoll + NUTS1 → Bundesland
-  model.py                   Ausschreibung, normalisiert, quellenübergreifend
-  matching.py                Regelwerk: drei Ebenen, mit Begründung je Treffer
-  db.py                      SQLite + FTS5, Versionierung über Fingerabdruck
-  consultas.py               Abfragen für Posteingang und Auswertung
-  pipeline.py                Orchestrierung, Quelle für Quelle isoliert
-  net.py                     HTTP mit Wiederholung und fortsetzbarem Download
-  progreso.py                Fortschrittsanzeige, Terminal und App
-web/                         Oberfläche: HTML, CSS, JavaScript, ohne Framework
-config/suchprofile.json      Deine Suchbegriffe (nicht versioniert)
-tests/                       466 Tests, unittest, ohne Netz
+radar.py                           Kommandozeile
+radar/sources/oeffentlichevergabe.py   Konnektor: Tage und Monate, Cache, OCDS
+radar/sources/eforms.py            was nur im eForms-XML steht
+radar/sources/ted.py               EU-Amtsblatt
+radar/model.py                     eine Bekanntmachung, quellenübergreifend
+radar/matching.py                  Suchprofile und die Begründung je Treffer
+radar/categorias.py                Themen unter „Weitere Ausschreibungen“
+radar/enlaces.py                   Markterkundung ↔ Ausschreibung
+radar/db.py                        SQLite mit Volltextsuche und Versionen
+radar/consultas/                   Abfragen der einzelnen Ansichten
+web/                               Oberfläche
+macos/                             das Fenster der Mac-App (Swift)
+tests/                             Tests ohne Netz
 ```
 
-Getestet wird mit:
+Die Tests laufen mit:
 
 ```bash
-python3 -m unittest discover -s tests -t . -v
+python3 -m unittest discover -s tests -t .
 ```
 
-Die Fixtures unter `tests/fixtures/` sind **echte** Downloads des Dienstes (CC0), eine je
-Fall, den der Konnektor lesen können muss: Ausschreibung mit Losen, Zuschlag mit mehreren
-Auftragnehmern, Aufhebung, Vorinformation, aus service.bund.de übernommen, ohne CPV, in
-fremder Währung.
+Die Beispiele unter `tests/fixtures/` sind echte Downloads des Bekanntmachungsservice
+(CC0).
 
----
+### Eine neue Version veröffentlichen
 
-## Das Projekt selbst ändern
+Ein Push aktualisiert niemanden: Es zählt das **neueste Release auf GitHub**. Sobald es
+veröffentlicht ist, installiert es sich bei allen beim nächsten Öffnen.
 
-Es gibt keinen Build und keine Abhängigkeiten: Python aus der Standardbibliothek, dazu
-HTML, CSS und JavaScript ohne Framework. Eine Datei ändern und neu laden genügt.
+1. `__version__` in `radar/__init__.py` erhöhen.
+2. App bauen, Binary ablegen und ZIP packen:
 
-Wer mit **Claude Code** arbeitet, öffnet einfach diesen Ordner — `claude` im
-Projektverzeichnis starten, oder den Ordner im Desktop-Client auswählen. Zwei Dinge sind
-dabei nützlich zu wissen:
+   ```bash
+   python3 herramientas/construir_app.py --forzar --prefabricar --zip
+   ```
 
-- **Quelltext und Kommentare sind auf Spanisch.** Das ist Absicht (siehe ganz oben) und
-  kein Versehen. In den Kommentaren stehen die Messungen, aus denen jede Entscheidung
-  stammt — sie sind der interessanteste Teil des Projekts.
-- **Die Tests sind das Sicherheitsnetz.** 483 Stück, ohne Netzzugang, in vier Sekunden:
+3. Committen, nach `main` bringen und das Release mit **derselben Nummer** und dem ZIP
+   anlegen. Ohne ZIP können sich die Apps in „Programme“ nicht aktualisieren:
 
-  ```bash
-  python3 -m unittest discover -s tests -t . -v
-  ```
+   ```bash
+   gh release create v2.17.0 "Ausschreibungsradar 2.17.0.zip" --title "v2.17.0 – …" --notes-file notizen.md
+   ```
 
-  Wer etwas ändert, lässt sie laufen. Mehrere davon sind eigens dafür da, Fehler zu
-  fangen, die sonst *still* passieren — eine übersetzte Phasenkennung, die die
-  Fortschrittsleiste tötet, ein Abfrageplan, der wieder die halbe Tabelle liest, ein
-  Ladeschritt, der die Fristen des vorigen überschreibt.
-
-Nach Änderungen am macOS-Fenster oder an `web/` die App neu bauen:
-
-```bash
-python3 herramientas/construir_app.py --forzar
-```
+Die Release-Notes erscheinen nach dem Update in der App, also auf Deutsch und für die
+Nutzer schreiben. **Keinen SHA-256 in die Notes setzen**, auch wenn `--zip` einen ausgibt:
+Version 1.0.0 vergleicht ihn mit der falschen Datei und verweigert dann das Update. GitHub
+veröffentlicht die Prüfsumme des Anhangs ohnehin.

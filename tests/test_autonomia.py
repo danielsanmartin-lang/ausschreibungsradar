@@ -23,8 +23,11 @@ STDLIB_PERMITIDA = {
     "hashlib", "http", "io", "json", "logging", "os", "pathlib", "re", "sqlite3",
     "ssl", "sys", "tempfile", "threading", "time", "typing", "unicodedata",
     "unittest", "urllib", "webbrowser", "xml", "zipfile", "zoneinfo", "collections",
+    "concurrent",
     "functools", "itertools", "shutil", "textwrap", "plistlib", "subprocess",
-    "getpass", "signal", "importlib", "types",
+    "getpass", "signal", "importlib", "math", "contextlib", "errno", "builtins", "types",
+    # Solo en las pruebas: la base variada de `test_desglose`, con semilla fija.
+    "random",
 }
 # certifi solo se usa en la herramienta de regeneración del bundle, que es
 # opcional y se ejecuta a mano una vez al año.
@@ -35,7 +38,7 @@ def ficheros(*patrones):
     salida = []
     for patron in patrones:
         for p in RAIZ.glob(patron):
-            if "__pycache__" in p.parts or "data" in p.parts:
+            if "__pycache__" in p.parts or "data" in p.parts or p.is_dir():
                 continue
             salida.append(p)
     return salida
@@ -43,7 +46,7 @@ def ficheros(*patrones):
 
 class TestSinAtaduras(unittest.TestCase):
     def test_no_referencia_el_sistema_personal(self):
-        for fichero in ficheros("*.py", "radar/**/*.py", "web/*", "config/suchprofile.json",
+        for fichero in ficheros("*.py", "radar/**/*.py", "web/**/*", "config/suchprofile.json",
                                "*.command", "*.md"):
             texto = fichero.read_text(encoding="utf-8", errors="replace")
             for n, linea in enumerate(texto.splitlines(), 1):
@@ -88,33 +91,30 @@ class TestSinAtaduras(unittest.TestCase):
         self.assertNotIn('"0.0.0.0"', texto)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestPuertoUnico(unittest.TestCase):
     """El puerto está escrito a mano en tres sitios: la CLI, el servidor y la ventana de
     macOS. Si divergen no salta ningún error: el segundo radar no puede enlazar, o peor,
-    la ventana alemana carga en 127.0.0.1 lo que esté sirviendo el radar español. Es un
-    fallo mudo y desquiciante de diagnosticar, así que se ata aquí.
+    la ventana alemana carga en 127.0.0.1 lo que esté sirviendo el radar español.
 
-    Y no puede ser el 8811, que es el del radar español: los dos se instalan en el mismo
-    Mac."""
+    Y no puede ser el 8811, que es el del radar español: los dos pueden estar instalados en
+    el mismo Mac."""
 
     PUERTO = 8812
 
     def test_los_tres_sitios_dicen_el_mismo_puerto(self):
         from radar import server
 
+        def en(ruta, patron):
+            return int(re.search(patron, (RAIZ / ruta).read_text(encoding="utf-8")).group(1))
+
         sitios = {
             "radar/server.py": server.arrancar.__defaults__[0],
-            "radar.py": int(re.search(r'"--puerto", type=int, default=(\d+)',
-                                      (RAIZ / "radar.py").read_text()).group(1)),
-            "macos/Radar.swift": int(re.search(r"static let puerto = (\d+)",
-                                               (RAIZ / "macos" / "Radar.swift").read_text()).group(1)),
+            "radar.py": en("radar.py", r'"--puerto", type=int, default=(\d+)'),
+            "macos/Radar.swift": en("macos/Radar.swift", r"static let puerto = (\d+)"),
         }
-        self.assertEqual(set(sitios.values()), {self.PUERTO},
-                         f"el puerto ha divergido: {sitios}")
-
-    def test_no_es_el_del_radar_espanol(self):
+        self.assertEqual(set(sitios.values()), {self.PUERTO}, sitios)
         self.assertNotEqual(self.PUERTO, 8811)
+
+
+if __name__ == "__main__":
+    unittest.main()

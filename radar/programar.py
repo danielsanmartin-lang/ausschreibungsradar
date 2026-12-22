@@ -20,7 +20,7 @@ from pathlib import Path
 from . import rutas
 
 RAIZ = rutas.CODIGO
-ETIQUETA = "app.zepo.ausschreibungsradar.ingest"
+ETIQUETA = "com.ausschreibungsradar.ingesta"
 DIR_AGENTES = Path.home() / "Library" / "LaunchAgents"
 PLIST = DIR_AGENTES / f"{ETIQUETA}.plist"
 LOG = rutas.DIR_DATOS / "ingest.log"
@@ -62,7 +62,7 @@ def estado() -> dict:
 
 def instalar(hora: int = 8, minuto: int = 30) -> str:
     if not (0 <= hora <= 23 and 0 <= minuto <= 59):
-        raise ValueError("Hora fuera de rango")
+        raise ValueError("Die Uhrzeit muss zwischen 00:00 und 23:59 liegen.")
     DIR_AGENTES.mkdir(parents=True, exist_ok=True)
     LOG.parent.mkdir(parents=True, exist_ok=True)
 
@@ -77,8 +77,8 @@ def instalar(hora: int = 8, minuto: int = 30) -> str:
         codigo, salida = _launchctl("load", str(PLIST))
     if codigo != 0:
         raise RuntimeError(
-            f"El fichero se ha creado en {PLIST} pero launchctl no lo ha cargado: "
-            f"{salida}. Reinicia la sesión o cárgalo a mano con:\n"
+            f"Die Datei liegt in {PLIST}, aber launchctl hat sie nicht geladen: "
+            f"{salida}. Melde dich neu an oder lade sie von Hand:\n"
             f"  launchctl bootstrap {uid} {PLIST}"
         )
     return str(PLIST)

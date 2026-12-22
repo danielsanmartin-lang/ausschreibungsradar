@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
-"""Ausschreibungsradar — buscador de licitaciones públicas españolas.
+"""Ausschreibungsradar – Suche in öffentlichen Ausschreibungen in Deutschland.
 
-Herramienta autónoma: no se conecta a ningún CRM, vault ni sistema personal.
-Todo vive en esta carpeta (base SQLite en data/ausschreibungen.db).
+Eigenständiges Werkzeug: keine Verbindung zu CRM oder anderen persönlichen Systemen.
+Alles liegt in diesem Ordner (SQLite-Datenbank in data/ausschreibungen.db).
 
-    python3 radar.py ingest                    # incremental, todas las fuentes
-    python3 radar.py ingest --primera-carga    # instalación nueva: trae el histórico
-    python3 radar.py ingest --fuente placsp    # una fuente
-    python3 radar.py ingest --backfill 2025    # histórico de un año
-    python3 radar.py match                     # reevalúa perfiles sin descargar
-    python3 radar.py serve                     # bandeja en http://127.0.0.1:8812
-    python3 radar.py export licitaciones.csv
-    python3 radar.py vencimientos              # contratos que vencen pronto
-    python3 radar.py adjudicatarios            # quién gana estos contratos
-    python3 radar.py programar                 # descarga automática cada mañana
-    python3 radar.py estado                    # salud de las fuentes
-    python3 radar.py doctor                    # autodiagnóstico: ¿está todo en su sitio?
+    python3 radar.py ingest                    # Neues seit dem letzten Abruf
+    python3 radar.py ingest --primera-carga    # neue Installation: holt die Historie
+    python3 radar.py ingest --fuente ted       # nur eine Quelle
+    python3 radar.py ingest --backfill 2025    # Historie eines Jahres
+    python3 radar.py match                     # wertet die Suchprofile ohne Abruf neu aus
+    python3 radar.py clasificar                # ordnet alles neu nach Themen
+    python3 radar.py serve                     # App unter http://127.0.0.1:8812
+    python3 radar.py export ausschreibungen.csv
+    python3 radar.py vencimientos              # Verträge, die bald enden
+    python3 radar.py adjudicatarios            # wer diese Aufträge gewinnt
+    python3 radar.py programar                 # automatischer Abruf jeden Morgen
+    python3 radar.py estado                    # Zahlen und Zustand der Quellen
+    python3 radar.py doctor                    # Selbstdiagnose: Ist alles in Ordnung?
 """
+# Este docstring es también el final de `radar.py --help`: por eso va en alemán.
 
 from __future__ import annotations
 
@@ -29,10 +31,25 @@ import webbrowser
 from datetime import date
 from pathlib import Path
 
-from radar import consultas, db, pipeline, progreso, rutas
+from radar import categorias, consultas, db, enlaces, pipeline, progreso, rutas, vigilante
 from radar.matching import cargar_perfiles, reevaluar
 
 RAIZ = Path(__file__).resolve().parent
+
+
+def _num(n: float, decimales: int = 0) -> str:
+    """Un número como se escribe en Alemania: 1.234.567,8."""
+    return f"{n:,.{decimales}f}".translate(str.maketrans(",.", ".,"))
+
+
+def _cuantos(n: int, uno: str, varios: str) -> str:
+    return f"{_num(n)} {uno if n == 1 else varios}"
+
+
+def _fecha(iso: str | None) -> str:
+    """`2026-09-24…` -> `24.09.2026`; lo que no sea una fecha, tal cual."""
+    f = (iso or "")[:10]
+    return f"{f[8:10]}.{f[5:7]}.{f[:4]}" if len(f) == 10 and f[4] == f[7] == "-" else f
 
 
 def _log(verboso: bool) -> None:
@@ -53,15 +70,75 @@ def cmd_ingest(args) -> int:
     # el bloqueo de escritura de SQLite.
     if not busqueda.adquirir("cli"):
         activa = busqueda.en_marcha() or {}
-        print(f"Es läuft bereits eine Suche (seit {activa.get('iniciada', '?')}). "
-              "Es wird keine zweite gestartet.", file=sys.stderr)
+        print(f"Es läuft bereits ein Abruf (seit {activa.get('iniciada', '?')}). "
+              "Ein zweiter wird nicht gestartet.", file=sys.stderr)
         return 1
     progreso.iniciar()
+    # Después del indicador, que es de donde saca si la ingesta avanza.
+    vigilante.iniciar()
+    # Conexión propia para el registro de la búsqueda: `_ingest` abre la suya, y así
+    # este apunte no depende de por dónde salga.
+    con_registro = db.conectar(args.bd)
+    # Lo que no conviene hacer al abrir la aplicación (ver `db.INDICES_DIFERIDOS`). Sobre
+    # una base que ya los tiene no cuesta nada.
+    if db.faltan_indices_diferidos(con_registro):
+        progreso.imprimir("Ein neuer Datenbankindex wird angelegt (einmalig, ein paar Sekunden) …")
+        db.crear_indices_diferidos(con_registro)
+    # Lo mismo: las fechas de fin estimadas de lo que ya estaba guardado (ver
+    # `db.VERSION_FIN_ESTIMADO`). Lo que entra a partir de ahora ya llega con la suya.
+    if db.leer_preferencia(con_registro, "version_fin_estimado") != db.VERSION_FIN_ESTIMADO:
+        progreso.imprimir("Vertragsenden, die die Quellen nicht veröffentlichen, werden "
+                          "geschätzt (einmalig, weniger als eine Minute) …")
+        db.rellenar_fin_estimado_si_toca(con_registro)
+    registro = db.abrir_busqueda(con_registro, primera_carga=args.primera_carga)
+    codigo = 1
     try:
-        return _ingest(args)
+        codigo = _ingest(args)
+        return codigo
+    except vigilante.Atascada as exc:
+        # Lo normal es que la recoja `pipeline.ingerir` y siga con la fuente siguiente.
+        # Llega aquí si el atasco está fuera de las fuentes: evaluando perfiles, por
+        # ejemplo. Se sale con lo que haya, que ya está guardado.
+        progreso.imprimir(f"\nDer Abruf wurde abgebrochen, weil er nicht mehr vorankam: {exc}")
+        codigo = vigilante.CODIGO_SALIDA
+        return codigo
     finally:
-        progreso.parar()
-        busqueda.liberar()
+        # Después de evaluar los perfiles: quien pregunte qué ha traído esta búsqueda
+        # tiene que encontrar ya sus coincidencias.
+        motivo = {0: "completa", vigilante.CODIGO_SALIDA: "atascada"}.get(codigo, "con_errores")
+        try:
+            db.cerrar_busqueda(con_registro, registro, motivo)
+            if not args.primera_carga:
+                try:
+                    _imprimir_resumen(con_registro)
+                except Exception as exc:  # noqa: BLE001 - es un adorno del final
+                    logging.getLogger(__name__).debug("Sin resumen: %s", exc)
+        finally:
+            con_registro.close()
+            vigilante.parar()
+            progreso.parar()
+            busqueda.liberar()
+
+
+def _imprimir_resumen(con) -> None:
+    """Lo mismo que enseña la aplicación al terminar, para la terminal y el registro.
+
+    La tarea de cada mañana y start.command cuentan así lo mismo que la pantalla de
+    arranque, con la misma consulta.
+    """
+    from radar.server import _perfiles_activos
+
+    r = consultas.resumen_novedades(con, "busqueda", perfiles_activos=_perfiles_activos())
+    n = r["total"]
+    progreso.imprimir(
+        "\nErgebnis: " + _cuantos(n, "neue Ausschreibung", "neue Ausschreibungen")
+    )
+    for p in r["por_perfil"]:
+        progreso.imprimir(f"    {p['perfil']}: {p['total']}")
+    temas = [t for t in r["por_tematica"] if t["total"]]
+    if temas:
+        progreso.imprimir("  Unter „Weitere Ausschreibungen“: "
+                          + " · ".join(f"{t['nombre']} {t['total']}" for t in temas))
 
 
 def _evaluar_perfiles(con, perfiles, *, incremental: bool = False) -> None:
@@ -73,32 +150,65 @@ def _evaluar_perfiles(con, perfiles, *, incremental: bool = False) -> None:
     —lo decide `reevaluar`—, y entonces se dice por qué: «no ha cambiado nada» y «lo he
     reevaluado todo porque tocaste los términos» son dos cosas distintas.
     """
-    # El prefijo «[match]» es un MARCADOR, no texto: la aplicación filtra por él las
-    # líneas del log que no debe enseñar en la barra de estado. Antes era la palabra
-    # «Evaluando», y una traducción rompía el filtro en silencio.
-    progreso.imprimir("\n[match] Profile werden ausgewertet …")
+    progreso.imprimir("\nAuswertung läuft …")
     stats = reevaluar(con, perfiles, incremental=incremental)
     if stats["completa"]:
         progreso.imprimir(
-            f"  {stats['evaluadas']} Bekanntmachungen bewertet · "
-            f"{stats['matches']} Treffer"
+            f"  {_cuantos(stats['evaluadas'], 'Bekanntmachung', 'Bekanntmachungen')} "
+            f"ausgewertet · {_num(stats['matches'])} Treffer"
         )
     else:
         progreso.imprimir(
-            f"  {stats['evaluadas']} neue oder geänderte bewertet · "
-            f"{stats['matches']} Treffer insgesamt"
+            f"  {_num(stats['evaluadas'])} neue oder geänderte ausgewertet · "
+            f"{_num(stats['matches'])} Treffer insgesamt"
         )
     if stats["motivo"]:
-        progreso.imprimir(f"  (pasada completa: {stats['motivo']})")
+        progreso.imprimir(f"  (alles neu ausgewertet: {stats['motivo']})")
     for perfil, n in sorted(stats["por_perfil"].items(), key=lambda x: -x[1]):
-        progreso.imprimir(f"    {perfil}: {n}")
+        progreso.imprimir(f"    {perfil}: {_num(n)}")
+
+    # Lo nuevo ya se ha clasificado por temática dentro de la pasada de arriba. Esto
+    # solo trabaja cuando han cambiado las reglas de las temáticas —una versión nueva
+    # del programa—, y entonces tarda alrededor de un minuto.
+    if not categorias.al_dia(con):
+        progreso.imprimir("\nZuordnung nach Themen läuft (nur dieses Mal, nach dem Update) …")
+        clas = categorias.asegurar_al_dia(con)
+        if clas:
+            _imprimir_temas(clas, progreso.imprimir)
+
+    _enlazar_consultas(con)
+
+
+def _enlazar_consultas(con) -> None:
+    """Qué pliego ha salido de cada consulta o anuncio previo (ver `radar/enlaces.py`).
+
+    Después de evaluar los perfiles, igual que la clasificación: solo trabaja con los
+    órganos que han publicado algo desde la última vez, salvo la primera vez —o tras
+    cambiar la forma de puntuar—, que recorre todos y tarda menos de un minuto.
+    """
+    if enlaces.necesita_pasada_completa(con):
+        progreso.imprimir("\nMarkterkundungen und Vorinformationen werden mit ihren "
+                          "Ausschreibungen verknüpft (nur dieses Mal, ein paar Sekunden) …")
+    r = enlaces.actualizar(con)
+    if r.get("completo"):
+        progreso.imprimir(f"  {_num(r['enlazadas'])} von {_num(r['consultas'])} Markterkundungen "
+                          "und Vorinformationen mit einer möglichen Ausschreibung verknüpft")
+
+
+def _imprimir_temas(clas: dict, imprimir) -> None:
+    imprimir("  " + _cuantos(clas["clasificadas"], "Bekanntmachung", "Bekanntmachungen")
+             + " zugeordnet")
+    por = clas["por_categoria"]
+    for clave in (*categorias.POR_CLAVE, categorias.RESTO):
+        imprimir(f"    {categorias.NOMBRES[clave]}: {_num(por.get(clave, 0))}")
 
 
 def _aviso_fallidas(fallidas) -> int:
     if fallidas:
         progreso.imprimir(
-            f"\nQuellen mit Fehler: {', '.join(sorted(set(fallidas)))}. "
-            "Details mit 'radar.py estado'."
+            "\nQuellen mit Fehler: "
+            + ", ".join(consultas.nombre_fuente(f) for f in sorted(set(fallidas)))
+            + ". Einzelheiten zeigt „python3 radar.py estado“."
         )
         return 1
     return 0
@@ -117,12 +227,12 @@ def _primera_carga(args) -> int:
     con = db.conectar(args.bd)
     etapas = pipeline.ETAPAS_PRIMERA_CARGA
     pedidas = sorted(set(args.etapas)) if args.etapas else list(range(1, len(etapas) + 1))
-    # La ventana se pide una vez y se guarda: a partir de ahí manda la guardada, para que
-    # una ingesta posterior sin `--meses` no encoja lo que alguien amplió.
-    meses = (pipeline.fijar_meses_historico(con, args.meses) if args.meses
-             else pipeline.meses_historico(con))
-    anios = pipeline.anios_primera_carga(date.today(), meses)
     fallidas = []
+
+    # Lo que falta se apunta ANTES de empezar, sumado a lo que ya faltaba: lanzar solo la
+    # etapa 1 en una base nueva no puede dar por hecha la 2.
+    pendientes = set(db.etapas_pendientes(con, len(etapas))) | set(pedidas)
+    db.apuntar_etapas_pendientes(con, pendientes)
 
     for numero in pedidas:
         etapa = etapas[numero - 1]
@@ -135,40 +245,45 @@ def _primera_carga(args) -> int:
             f"\n[{numero}/{len(etapas)}] {etapa['etiqueta']}\n"
             f"    {etapa['coste']} · {etapa['detalle']}"
         )
-        # `opciones` es lo que distingue una etapa de otra: la ventana de meses y si
-        # se traen las fechas límite. Si no llega al conector, las tres etapas hacen
-        # exactamente lo mismo.
+        # `opciones` es lo que distingue una etapa de otra (la ventana de meses), y de ella
+        # salen los años que hay que pedir.
+        opciones = etapa.get("opciones") or {}
         fuentes = pipeline.construir_fuentes(
-            etapa["fuentes"], perfiles, dias_ventana=args.dias,
-            opciones=pipeline.opciones_de_etapa(etapa, meses),
+            etapa["fuentes"], perfiles, dias_ventana=args.dias, opciones=opciones,
         )
+        anios = pipeline.anios_primera_carga(date.today(), opciones.get("meses_atras"))
         resumen = pipeline.ingerir(
             con, fuentes, anios=anios if etapa["historico"] else None
         )
-        rotas = [f for f, r in resumen.items() if r["error"]]
-        fallidas += rotas
-        # Se marca solo si la etapa fue entera bien. Una etapa a medias tiene que volver
-        # a intentarse la próxima vez que se abra la aplicación, no darse por hecha.
-        if not rotas:
-            pipeline.marcar_etapa(con, numero)
+        fallidas_etapa = [f for f, r in resumen.items() if r["error"]]
+        fallidas += fallidas_etapa
 
         # Se reevalúa al final de CADA etapa, no una sola vez al terminar todo: es lo
         # que hace que los contadores de la bandeja suban a la vista mientras el resto
         # sigue descargando por detrás.
         #
         # Incremental, porque cada etapa solo tiene que mirar lo que ella misma acaba de
-        # traer: lo de las etapas anteriores ya está evaluado. Evaluándolo todo, la
-        # cuarta etapa recorría por cuarta vez la base entera para no cambiar nada.
-        _evaluar_perfiles(con, perfiles, incremental=True)
+        # traer: lo de las etapas anteriores ya está evaluado. Evaluándolo todo, cada
+        # etapa recorría otra vez la base entera para no cambiar nada.
+        #
+        # Releyendo el fichero, no con los cargados al empezar: si se guardaron otros
+        # mientras tanto, el servidor no los aplicó para no pisarse con esta búsqueda.
+        _evaluar_perfiles(con, cargar_perfiles(args.perfiles), incremental=True)
 
-    pendientes = [n for n in range(1, len(etapas) + 1) if n not in pedidas]
+        # Con una fuente caída la etapa sigue pendiente: el histórico de un ZIP que no
+        # bajó no lo va a traer ninguna búsqueda diaria, así que se repite la etapa
+        # entera la próxima vez que se abra la aplicación.
+        if not fallidas_etapa:
+            pendientes.discard(numero)
+            db.apuntar_etapas_pendientes(con, pendientes)
+
     if pendientes:
-        progreso.imprimir("\nEtapas que no se han hecho:")
-        for n in pendientes:
-            progreso.imprimir(f"  [{n}] {etapas[n - 1]['etiqueta']} — {etapas[n - 1]['coste']}")
+        progreso.imprimir("\nNoch offene Schritte:")
+        for n in sorted(pendientes):
+            progreso.imprimir(f"  [{n}] {etapas[n - 1]['etiqueta']} – {etapas[n - 1]['coste']}")
         progreso.imprimir(
-            "  Para traerlas: python3 radar.py ingest --primera-carga --etapas "
-            + " ".join(str(n) for n in pendientes)
+            "  So holst du sie nach: python3 radar.py ingest --primera-carga --etapas "
+            + " ".join(str(n) for n in sorted(pendientes))
         )
 
     return _aviso_fallidas(fallidas)
@@ -184,15 +299,17 @@ def _ingest(args) -> int:
     anios = None
     if args.backfill:
         anios = sorted({int(a) for parte in args.backfill for a in parte.split(",")})
-        progreso.imprimir(f"Backfill de {anios}. La primera vez puede tardar bastante.\n")
+        progreso.imprimir(f"Historie für {', '.join(map(str, anios))}. Beim ersten Mal kann das dauern.\n")
 
     con = db.conectar(args.bd)
     resumen = pipeline.ingerir(
         con, fuentes, anios=anios, reiniciar_cursor=args.reiniciar_cursor
     )
 
-    # Incremental: esto se ejecuta cada mañana sobre una base que casi no cambia.
-    _evaluar_perfiles(con, perfiles, incremental=True)
+    # Incremental: esto se ejecuta cada mañana sobre una base que casi no cambia. Con el
+    # fichero releído: si se guardaron términos durante la búsqueda, el servidor no los
+    # aplicó para no pisarse con ella (ver `/api/perfiles`), y se aplican aquí.
+    _evaluar_perfiles(con, cargar_perfiles(args.perfiles), incremental=True)
     return _aviso_fallidas([f for f, r in resumen.items() if r["error"]])
 
 
@@ -204,50 +321,69 @@ def cmd_match(args) -> int:
         stats = reevaluar(con, perfiles)
     finally:
         progreso.parar()
-    print(f"{stats['evaluadas']} Bekanntmachungen bewertet · {stats['matches']} Treffer")
+    print(_cuantos(stats["evaluadas"], "Bekanntmachung", "Bekanntmachungen")
+          + f" ausgewertet · {_num(stats['matches'])} Treffer")
     for perfil, n in sorted(stats["por_perfil"].items(), key=lambda x: -x[1]):
-        print(f"  {perfil}: {n}")
+        print(f"  {perfil}: {_num(n)}")
     if stats["evaluadas"] == 0:
         print("\nDie Datenbank ist leer. Starte zuerst: python3 radar.py ingest")
     return 0
 
 
-def _ponerse_al_dia(args) -> None:
-    """Lanza por detrás lo que le falte a esta instalación, si es que le falta algo.
+def cmd_compartir_perfiles(args) -> int:
+    """Publica tus términos como los del equipo (ver `radar/perfiles_equipo.py`)."""
+    from radar import perfiles_equipo
 
-    Existe porque abrir la aplicación es lo único que hace todo el mundo. Antes, una copia
-    recién descomprimida se quedaba con dos meses de datos hasta que alguien se acordaba de
-    lanzar la carga a mano, y una copia vieja enseñaba la bandeja de la semana pasada sin
-    decir que estaba vieja. Ahora abrir la ventana basta.
+    try:
+        cambiado = perfiles_equipo.compartir()
+    except (OSError, ValueError) as exc:
+        print(f"Nicht geteilt: {exc}")
+        return 1
+    if not cambiado:
+        print("Die Team-Suchprofile entsprechen schon deinen: Es gibt nichts zu teilen.")
+        return 0
+    print("Deine Suchprofile stehen jetzt in config/suchprofile.team.json. Dein Team bekommt\n"
+          "sie mit der nächsten Version: Lade die Datei ins Repository und veröffentliche ein Release.")
+    return 0
 
-    No bloquea: se lanza en un proceso aparte y la aplicación pinta la barra de progreso
-    con la etapa, lo que cuesta y un botón para pararla. Y no se pisa con nada, porque
-    `lanzar` se niega si ya hay una ingesta en marcha.
-    """
+
+def cmd_clasificar(args) -> int:
+    con = db.conectar(args.bd)
+    progreso.iniciar()
+    try:
+        clas = categorias.clasificar_todo(con)
+    finally:
+        progreso.parar()
+    _imprimir_temas(clas, print)
+    return 0
+
+
+def cmd_compactar(args) -> int:
     from radar import busqueda
 
-    if args.sin_autocarga:
-        return
+    activa = busqueda.en_marcha()
+    if activa:
+        print(f"Seit {activa.get('iniciada', '?')} läuft ein Abruf. "
+              "Das Komprimieren sperrt die Datenbank ein paar Minuten: Warte, bis er fertig ist.")
+        return 1
     con = db.conectar(args.bd)
     try:
-        trabajo = pipeline.trabajo_pendiente(con)
+        print("Die Datenbank wird komprimiert. Das dauert ein paar Minuten, und solange kann die "
+              "App nichts speichern: Am besten schließt du sie vorher.")
+        try:
+            r = db.compactar(con, args.bd)
+        except db.SinEspacioParaCompactar as exc:
+            print(f"Nicht komprimiert: {exc}")
+            return 1
     finally:
         con.close()
-    if not trabajo:
-        return
-    try:
-        if trabajo["tipo"] == "primera_carga":
-            etiquetas = ", ".join(
-                pipeline.ETAPAS_PRIMERA_CARGA[n - 1]["etiqueta"] for n in trabajo["etapas"]
-            )
-            print(f"Es fehlt noch: {etiquetas}. Wird im Hintergrund geladen.")
-            busqueda.lanzar(primera_carga=True, etapas=trabajo["etapas"])
-        else:
-            print("Neues wird im Hintergrund abgerufen.")
-            busqueda.lanzar()
-    except (RuntimeError, OSError) as exc:
-        # Que no se pueda poner al día no puede impedir abrir la bandeja con lo que ya hay.
-        print(f"Hintergrund-Abruf nicht gestartet: {exc}")
+    print(f"Fertig: von {_num(r['antes'] / 1e9, 2)} GB auf {_num(r['despues'] / 1e9, 2)} GB "
+          f"({_num((r['antes'] - r['despues']) / 1e6)} MB weniger).")
+    if r["pagina"] != db.PAGINA_COMPACTADA:
+        print(f"Die App war geöffnet, deshalb blieb es bei Seiten von {r['pagina'] // 1024} KB. "
+              "Schließ sie und starte den Befehl noch einmal: Mit Seiten von "
+              f"{db.PAGINA_COMPACTADA // 1024} KB wird deutlich mehr Platz frei.")
+    return 0
 
 
 def cmd_serve(args) -> int:
@@ -257,19 +393,24 @@ def cmd_serve(args) -> int:
     total = con.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
     con.close()
     if total == 0:
-        print("Hinweis: noch keine Treffer. Sie werden gerade geladen.\n")
-
-    _ponerse_al_dia(args)
+        print("Hinweis: Es gibt noch keine Treffer. Starte zuerst „python3 radar.py ingest“.\n")
 
     servidor = server.arrancar(args.puerto, args.bd)
+    # La búsqueda cada N horas, desde aquí y no desde la página: con la ventana cerrada
+    # la página no tiene hora fiable (ver `radar/automatica.py`).
+    from radar import automatica, precalentar
+
+    automatica.iniciar(args.bd or db.BD_POR_DEFECTO, bd=args.bd)
+    # Lo que la primera ficha calcularía delante (las bajas del mercado), por detrás.
+    precalentar.iniciar(args.bd or db.BD_POR_DEFECTO)
     url = f"http://127.0.0.1:{args.puerto}/"
-    print(f"Posteingang unter {url}   (Strg+C zum Beenden)")
+    print(f"Ausschreibungsradar läuft unter {url}   (Beenden mit Ctrl+C)")
     if not args.sin_navegador:
         webbrowser.open(url)
     try:
         servidor.serve_forever()
     except KeyboardInterrupt:
-        print("\nParado.")
+        print("\nBeendet.")
     finally:
         servidor.server_close()
     return 0
@@ -277,50 +418,134 @@ def cmd_serve(args) -> int:
 
 def cmd_export(args) -> int:
     con = db.conectar(args.bd)
-    columnas, filas = consultas.para_csv(
+    columnas, filas = consultas.csv_legible(*consultas.para_csv(
         con, perfil=args.perfil, estado_revision=args.estado, solo_vivas=not args.todas
-    )
+    ))
     destino = Path(args.destino)
     with destino.open("w", newline="", encoding="utf-8-sig") as fh:
         escritor = csv.writer(fh)
         escritor.writerow(columnas)
         escritor.writerows(filas)
-    print(f"{len(filas)} filas -> {destino}")
+    print(f"{_cuantos(len(filas), 'Zeile', 'Zeilen')} -> {destino}")
     return 0
 
 
 def cmd_vencimientos(args) -> int:
     con = db.conectar(args.bd)
+    if args.estimar:
+        return _estimar_fechas_de_fin(con, args.estimar)
     v = consultas.vencimientos(con, meses=args.meses, limite=args.limite)
     if not v["items"]:
-        print(f"In den nächsten {args.meses} Monaten läuft nichts aus.")
-        print("Dafür braucht es die Historie der Zuschläge:")
+        print(f"In den nächsten {args.meses} Monaten endet kein Vertrag."
+              if args.meses != 1 else "Im nächsten Monat endet kein Vertrag.")
+        print("Dafür braucht die App die Historie der Zuschläge:")
         print("  python3 radar.py ingest --primera-carga")
         return 0
-    print(f"Verträge, die in den nächsten {args.meses} Monaten auslaufen ({v['total']} en total)\n")
+    print((f"Verträge, die in den nächsten {args.meses} Monaten enden" if args.meses != 1
+           else "Verträge, die im nächsten Monat enden") + f" ({_num(v['total'])} insgesamt)\n")
     for it in v["items"]:
-        imp = f"{it['importe']:,.0f} €" if it["importe"] else "s/i"
-        print(f"  {it['fecha_fin_prevista'][:10]}  ({it['dias_para_vencer']:>4} d)  {imp:>14}  "
+        imp = f"{_num(it['importe'])} €" if it["importe"] else "k. A."
+        marca = {"estimada": " ~", "aproximada": " ≈"}.get(it["fin_origen"], "  ")
+        print(f"  {_fecha(it['fecha_fin'])}{marca}({it['dias_para_vencer']:>4} T)  {imp:>14}  "
               f"{(it['objeto'] or '')[:58]}")
         print(f"{'':16}Bestandsanbieter: {(it['adjudicatario'] or '(nicht veröffentlicht)')[:60]}")
         print(f"{'':16}{(it['organo'] or '')[:70]}")
-    print("\nEs erscheinen nur die mit Enddatum oder Laufzeit; wo die Quelle beides nicht")
-    print("nennt, wird die Ausschreibung nicht gelistet statt geschätzt.")
+    print("\n~ geschätztes Datum (Vertragsschluss oder Zuschlagsbekanntmachung + Laufzeit)")
+    print("≈ ungefähres Datum (Veröffentlichung + Laufzeit: liegt vor dem echten Vertragsende)")
+    print("Ohne veröffentlichte Laufzeit wird nichts geschätzt, und der Vertrag fehlt hier.")
     return 0
+
+
+def _estimar_fechas_de_fin(con, anios_txt: list[str]) -> int:
+    """Relee el histórico de esos años para sacar la formalización y el anuncio de
+    adjudicación de lo ya guardado, y recalcula las fechas de fin estimadas.
+
+    Hace falta una vez por base: lo que entra a partir de ahora ya llega con esas fechas.
+    No toca ningún otro campo (ver `db.completar_fechas_para_estimar`).
+    """
+    from radar import busqueda
+    from radar.sources.oeffentlichevergabe import FuenteOeffentlicheVergabe
+
+    try:
+        anios = sorted({int(a) for t in anios_txt for a in t.split(",") if a.strip()})
+    except ValueError:
+        print("Jahre bitte als Zahlen angeben: --estimar 2024,2025,2026", file=sys.stderr)
+        return 2
+    if not busqueda.adquirir("cli"):
+        print("Es läuft gerade ein Abruf. Warte, bis er fertig ist.", file=sys.stderr)
+        return 1
+    try:
+        fuente = FuenteOeffentlicheVergabe()
+        for anio in anios:
+            n = 0
+            for lote in _en_lotes(fuente.historico(anio), 2000):
+                n += db.completar_fechas_para_estimar(con, lote)
+                con.commit()
+            print(f"  {anio}: {_cuantos(n, 'Bekanntmachung', 'Bekanntmachungen')} mit Datum von "
+                  "Vertragsschluss oder Zuschlag")
+        filas = db.rellenar_fin_estimado(con)
+        db.escribir_preferencia(con, "version_fin_estimado", db.VERSION_FIN_ESTIMADO)
+        con.commit()
+    finally:
+        busqueda.liberar()
+    sin = consultas.vencimientos(con)["sin_fecha_total"]
+    print(f"Vertragsenden neu berechnet ({_cuantos(filas, 'Zeile', 'Zeilen')}). Unter "
+          f"„Vertragsenden“ {'bleibt' if sin == 1 else 'bleiben'} "
+          f"{_cuantos(sin, 'Vorgang', 'Vorgänge')} ohne Datum.")
+    return 0
+
+
+def cmd_completar(args) -> int:
+    """Rellena con los ZIP de la caché lo que un radar más viejo no leía."""
+    from radar import busqueda, completar
+
+    try:
+        anios = sorted({int(a) for t in args.anios for a in t.split(",") if a.strip()})
+    except ValueError:
+        print("Jahre bitte als Zahlen angeben: completar 2024,2025,2026", file=sys.stderr)
+        return 2
+    if not busqueda.adquirir("cli"):
+        print("Es läuft gerade ein Abruf. Warte, bis er fertig ist.", file=sys.stderr)
+        return 1
+    con = db.conectar(args.bd)
+    try:
+        print("Die geladenen ZIP-Dateien werden neu gelesen (mehrere Minuten je Jahr, ohne Download) …")
+        r = completar.completar(con, anios=anios, avisar=lambda t: print(t, flush=True))
+    finally:
+        con.close()
+        busqueda.liberar()
+    if not r["zips"]:
+        print("In data/cache liegen keine passenden ZIP-Dateien. So holst du die Historie:\n"
+              "  python3 radar.py ingest --backfill 2024,2025,2026")
+        return 1
+    print("Fertig: " + _cuantos(r["escritas"], "Bekanntmachung", "Bekanntmachungen") + " ergänzt.")
+    return 0
+
+
+def _en_lotes(iterable, tam: int):
+    lote = []
+    for x in iterable:
+        lote.append(x)
+        if len(lote) >= tam:
+            yield lote
+            lote = []
+    if lote:
+        yield lote
 
 
 def cmd_adjudicatarios(args) -> int:
     con = db.conectar(args.bd)
     filas = consultas.competencia(con, limite=args.limite)
     if not filas:
-        print("Noch keine Zuschläge in der Datenbank. Versuch:")
+        print("Noch keine Zuschläge in der Datenbank. Versuch es mit:")
         print("  python3 radar.py ingest --primera-carga")
         return 0
-    print("Wer diese Aufträge bekommt\n")
-    print(f"{'contratos':>9}  {'importe total':>16}  {'organismos':>10}  empresa")
+    print("Wer diese Aufträge gewinnt\n")
+    print(f"{'Aufträge':>9}  {'Auftragswert':>16}  {'Vergabestellen':>14}  Unternehmen")
     for f in filas:
-        print(f"{f['contratos']:>9}  {f['importe']:>14,.0f} €  {f['organos']:>10}  {f['empresa'][:52]}")
-    print("\nZuschlagswerte, wo veröffentlicht; sonst der Auftragswert der Ausschreibung.")
+        print(f"{_num(f['contratos']):>9}  {_num(f['importe']):>14} €  {_num(f['organos']):>14}  "
+              f"{f['empresa'][:52]}")
+    print("\nZuschlagswerte, soweit veröffentlicht; sonst der Auftragswert der Ausschreibung.")
     return 0
 
 
@@ -329,7 +554,7 @@ def cmd_programar(args) -> int:
 
     if args.desinstalar:
         if programar.desinstalar():
-            print(f"Tarea eliminada: {programar.PLIST}")
+            print(f"Aufgabe entfernt: {programar.PLIST}")
         else:
             print("Es war keine Aufgabe eingerichtet.")
         return 0
@@ -338,30 +563,30 @@ def cmd_programar(args) -> int:
         e = programar.estado()
         print(f"Eingerichtet: {'ja' if e['instalada'] else 'nein'}"
               f" · in launchd geladen: {'ja' if e['cargada'] else 'nein'}")
-        print(f"  fichero: {e['plist']}")
-        print(f"  registro: {e['log']}")
+        print(f"  Datei: {e['plist']}")
+        print(f"  Protokoll: {e['log']}")
         return 0
 
     # Se avisa antes de escribir: es el único fichero que el proyecto crea fuera
     # de su carpeta.
-    print(f"Voy a crear {programar.PLIST}")
-    print(f"für den täglichen Abruf um {args.hora:02d}:{args.minuto:02d}.")
-    print(f"Das Protokoll liegt unter {programar.LOG}")
-    print("Para deshacerlo: python3 radar.py programar --desinstalar\n")
+    print(f"Angelegt wird {programar.PLIST}")
+    print(f"für den täglichen Abruf um {args.hora:02d}:{args.minuto:02d} Uhr.")
+    print(f"Das Protokoll liegt dann in {programar.LOG}")
+    print("Rückgängig machen: python3 radar.py programar --desinstalar\n")
     try:
         ruta = programar.instalar(args.hora, args.minuto)
     except (ValueError, RuntimeError) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        print(f"Fehler: {exc}", file=sys.stderr)
         return 1
-    print(f"Fertig. Aufgabe eingerichtet unter {ruta}")
+    print(f"Fertig. Aufgabe eingerichtet in {ruta}")
     return 0
 
 
 def cmd_actualizar(args) -> int:
     """Comprueba si hay versión nueva y, si se pide, la instala.
 
-    `--json` existe para que la aplicación pueda leer el resultado: el botón de la
-    interfaz lanza este mismo comando en un proceso aparte, igual que hace con la
+    `--json` existe para que la aplicación pueda leer el resultado: la pantalla de
+    arranque lanza este mismo comando en un proceso aparte, igual que hace con la
     descarga, en lugar de tener su propio camino de ejecución.
     """
     from radar import actualizacion
@@ -372,17 +597,25 @@ def cmd_actualizar(args) -> int:
             print(json.dumps(info, ensure_ascii=False))
             return 0 if not info["error"] else 1
         if info["error"]:
-            print(f"Konnte nicht geprüft werden: {info['error']}", file=sys.stderr)
+            print(f"Prüfung nicht möglich: {info['error']}", file=sys.stderr)
             return 1
         if info["hay_nueva"]:
             print(f"Es gibt eine neue Version: {info['version_nueva']} "
                   f"(installiert ist {info['version_actual']})")
-            print("Para instalarla: python3 radar.py actualizar")
+            print("Installieren mit: python3 radar.py actualizar")
         else:
             print(f"Du hast die neueste Version ({info['version_actual']}).")
         return 0
 
-    resultado = actualizacion.aplicar()
+    # El indicador publica en su propio fichero, no en el de la ingesta: es lo que lee la
+    # pantalla de arranque mientras instala, y una búsqueda podría estar escribiendo el
+    # suyo a la vez.
+    progreso.iniciar(estado=actualizacion.PROGRESO)
+    try:
+        resultado = actualizacion.aplicar()
+    finally:
+        progreso.parar()
+        actualizacion.soltar_cerrojo()
     if args.json:
         print(json.dumps(resultado, ensure_ascii=False))
     else:
@@ -414,7 +647,7 @@ def cmd_doctor(args) -> int:
         return 1 if fallos else 0
 
     for c in comprobaciones:
-        print(f"{MARCAS_DIAGNOSTICO[c.estado]} {c.nombre:22} {c.mensaje}")
+        print(f"{MARCAS_DIAGNOSTICO[c.estado]} {c.nombre:23} {c.mensaje}")
         if c.remedio and c.estado != "ok":
             print(f"       → {c.remedio}")
 
@@ -422,9 +655,11 @@ def cmd_doctor(args) -> int:
     errores = sum(1 for c in comprobaciones if c.estado == "error")
     print()
     if errores:
-        print(f"{errores} Sache(n) zu reparieren und {avisos} Hinweis(e).")
+        print(f"{_cuantos(errores, 'Fehler', 'Fehler')} zu beheben, "
+              f"{_cuantos(avisos, 'Hinweis', 'Hinweise')}.")
     elif avisos:
-        print(f"Nichts kaputt. {avisos} Hinweis(e), falls sie dich interessieren.")
+        print(f"Nichts kaputt. {_cuantos(avisos, 'Hinweis', 'Hinweise')}, falls es dich "
+              "interessiert.")
     else:
         print("Alles in Ordnung.")
     return 1 if fallos else 0
@@ -442,8 +677,8 @@ def cmd_estado(args) -> int:
                 tam = f.stat().st_size
                 f.unlink()
                 borrados += tam
-                print(f"  borrado {f.name} ({tam / 1e6:.0f} MB)")
-        print(f"Liberados {borrados / 1e6:.0f} MB." if borrados else "Der Cache war schon leer.")
+                print(f"  gelöscht: {f.name} ({_num(tam / 1e6)} MB)")
+        print(f"{_num(borrados / 1e6)} MB frei geworden." if borrados else "Der Cache war schon leer.")
         return 0
 
     from radar import busqueda
@@ -455,26 +690,28 @@ def cmd_estado(args) -> int:
     # Todas las cifras son expedientes agrupados, las mismas que muestra la
     # aplicación. No se lista el total descargado: es un número que no se puede
     # consultar en ninguna vista y solo despista.
-    print(f"Treffer              : {r['coincidencias']:,}")
-    print(f"Laufend (Frist offen): {r['en_plazo']:,}")
-    print(f"Frist in 7 Tagen     : {r['cierran_7_dias']:,}")
-    print(f"Ungeprüft            : {r['sin_revisar']:,}")
-    print(f"Beobachtet           : {r['siguiendo']:,}")
-    print(f"Abgegeben            : {r['presentadas']:,}")
+    print(f"Treffer              : {_num(r['coincidencias'])}")
+    print(f"Nicht abgelaufen     : {_num(r['sin_vencer'])}")
+    print(f"Laufend              : {_num(r['en_plazo'])}")
+    print(f"Frist in 7 Tagen     : {_num(r['cierran_7_dias'])}")
+    print(f"Ungeprüft            : {_num(r['sin_revisar'])}")
+    print(f"Beobachtet           : {_num(r['siguiendo'])}")
+    print(f"Abgegeben            : {_num(r['presentadas'])}")
     if r["ultima_busqueda"]:
-        print(f"Letzte Suche         : {r['ultima_busqueda'][:16].replace('T', ' ')}")
+        print(f"Letzter Abruf        : {_fecha(r['ultima_busqueda'])} {r['ultima_busqueda'][11:16]}")
 
-    print("\nNach Profil:")
+    print("\nNach Suchprofil:")
     for p in r["por_perfil"]:
-        print(f"  {p['perfil']:42} {p['total']:6,}  ({p['nuevos']} ungeprüft)")
+        print(f"  {p['perfil']:42} {_num(p['total']):>6}  ({_num(p['nuevos'])} ungeprüft)")
 
     print("\nQuellen:")
     if not r["fuentes"]:
-        print("  (noch kein Abruf ausgeführt)")
+        print("  (noch kein Abruf)")
     for f in r["fuentes"]:
         marca = "..." if f["en_curso"] else ("ok " if f["ok"] else "ERR")
-        print(f"  [{marca}] {f['fuente']:28} {f['iniciado_en'][:16]}  "
-              f"{f['vistos']:6,} geprüft  {f['nuevos']:5,} neu")
+        print(f"  [{marca}] {consultas.nombre_fuente(f['fuente']):28} "
+              f"{_fecha(f['iniciado_en'])} {f['iniciado_en'][11:16]}  "
+              f"{_num(f['vistos']):>7} gelesen  {_num(f['nuevos']):>6} neu")
         if f["aviso"]:
             print(f"         Achtung: {f['aviso']}")
         if f["error"]:
@@ -492,7 +729,7 @@ def cmd_estado(args) -> int:
         if cache.remedio:
             print(f"  {cache.remedio}")
         else:
-            print("  Kann ohne Datenverlust gelöscht werden: "
+            print("  Lässt sich ohne Datenverlust löschen: "
                   "python3 radar.py estado --limpiar-cache")
     return 0
 
@@ -500,96 +737,113 @@ def cmd_estado(args) -> int:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(
         prog="radar.py",
-        description="Radar für öffentliche Ausschreibungen (Security-Awareness und E-Mail-Sicherheit).",
+        description="Radar für öffentliche Ausschreibungen (Security Awareness und E-Mail-Sicherheit).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
     p.add_argument("--bd", default=None, help="Pfad der Datenbank (Standard: data/ausschreibungen.db)")
     p.add_argument("--perfiles", default=None, help="Pfad der suchprofile.json")
-    p.add_argument("-v", "--verboso", action="store_true")
+    p.add_argument("-v", "--verboso", action="store_true", help="ausführliche Ausgabe")
     sub = p.add_subparsers(dest="comando", required=True)
 
-    s = sub.add_parser("ingest", help="lädt Bekanntmachungen und normalisiert sie")
+    s = sub.add_parser("ingest", help="ruft Bekanntmachungen ab und speichert sie")
     s.add_argument("--fuente", action="append",
-                   help=f"repetible. Disponibles: {', '.join(pipeline.FUENTES_DISPONIBLES)}")
-    s.add_argument("--backfill", action="append", metavar="AÑO",
-                   help="Jahr oder Jahre mit Komma, z. B. 2024,2025")
+                   help=f"mehrfach möglich. Verfügbar: {', '.join(pipeline.FUENTES_DISPONIBLES)}")
+    s.add_argument("--backfill", action="append", metavar="JAHR",
+                   help="ein oder mehrere Jahre, durch Komma getrennt, z. B. 2024,2025")
     s.add_argument("--primera-carga", action="store_true",
-                   help="baut die Historie in Schritten auf, vom billigsten zum "
-                        "teuersten. Das braucht eine neue Installation")
+                   help="baut die Historie schrittweise auf, vom kleinsten zum größten "
+                        "Schritt. Das braucht eine neue Installation")
     s.add_argument("--etapas", nargs="+", type=int, metavar="N",
                    choices=range(1, len(pipeline.ETAPAS_PRIMERA_CARGA) + 1),
                    help="Schritte von --primera-carga, die laufen sollen (Standard: "
-                        "alle). Erlaubt, die Anwendung nach dem ersten zu öffnen und "
-                        "den Rest im Hintergrund weiterladen zu lassen")
-    s.add_argument(
-        "--meses", type=int, default=None,
-        help=f"Monate Historie bei --primera-carga (Standard "
-             f"{pipeline.MESES_HISTORICO}, hoechstens {pipeline.MESES_HISTORICO_MAX}). "
-             "Wird gespeichert")
+                        "alle). So lässt sich die App nach dem ersten Schritt öffnen, "
+                        "während der Rest im Hintergrund lädt")
     s.add_argument("--dias", type=int, default=30,
-                   help="Fenster in Tagen für Quellen, die serverseitig filtern (30)")
+                   help="Zeitfenster in Tagen für den ersten Abruf bei TED (30)")
     s.add_argument("--reiniciar-cursor", action="store_true",
-                   help="vergisst den Stand und fragt das ganze Fenster erneut ab "
-                        "(nötig nach Änderungen an suchprofile.json oder an einem Konnektor)")
+                   help="vergisst den letzten Stand und fragt das ganze Zeitfenster neu ab "
+                        "(nötig nach Änderungen an suchprofile.json oder einem Konnektor)")
     s.set_defaults(func=cmd_ingest)
 
-    s = sub.add_parser("match", help="bewertet die Profile über das bereits Geladene neu")
+    s = sub.add_parser("match", help="wertet die Suchprofile auf den vorhandenen Daten neu aus")
     s.set_defaults(func=cmd_match)
 
-    s = sub.add_parser("serve", help="öffnet den Posteingang im Browser")
-    s.add_argument("--puerto", type=int, default=8812)
-    s.add_argument("--sin-autocarga", action="store_true",
-                   help="no descargar por detrás lo que falte al abrir")
-    s.add_argument("--sin-navegador", action="store_true")
+    s = sub.add_parser("compartir-perfiles",
+                       help="gibt deine Suchprofile ans Team weiter (kommen mit der "
+                            "nächsten Version an)")
+    s.set_defaults(func=cmd_compartir_perfiles)
+
+    s = sub.add_parser("clasificar",
+                       help="ordnet alle vorhandenen Daten neu nach Themen (eine Minute)")
+    s.set_defaults(func=cmd_clasificar)
+
+    s = sub.add_parser("completar",
+                       help="liest die geladenen ZIP-Dateien neu und ergänzt Angebote, "
+                            "Kriterien, Verlängerungen und Kontakte (einmalig)")
+    s.add_argument("anios", nargs="*", metavar="JAHR", help="z. B. 2024,2025; ohne Angabe alle")
+    s.set_defaults(func=cmd_completar)
+
+    s = sub.add_parser("compactar",
+                       help="gibt ungenutzten Speicherplatz der Datenbank frei "
+                            "(ein paar Minuten)")
+    s.set_defaults(func=cmd_compactar)
+
+    s = sub.add_parser("serve", help="startet die App im Browser")
+    s.add_argument("--puerto", type=int, default=8812, help="Port (8812)")
+    s.add_argument("--sin-navegador", action="store_true", help="öffnet keinen Browser")
     s.set_defaults(func=cmd_serve)
 
-    s = sub.add_parser("export", help="exporta a CSV")
-    s.add_argument("destino")
-    s.add_argument("--perfil")
-    s.add_argument("--estado", choices=db.ESTADOS_REVISION)
-    s.add_argument("--todas", action="store_true", help="schließt geschlossene und vergebene ein")
+    s = sub.add_parser("export", help="exportiert als CSV")
+    s.add_argument("destino", help="Zieldatei")
+    s.add_argument("--perfil", help="nur dieses Suchprofil")
+    s.add_argument("--estado", choices=db.ESTADOS_REVISION, help="nur dieser Bearbeitungsstatus")
+    s.add_argument("--todas", action="store_true", help="auch beendete und vergebene")
     s.set_defaults(func=cmd_export)
 
-    s = sub.add_parser("vencimientos", help="vergebene Verträge, die bald auslaufen")
-    s.add_argument("--meses", type=int, default=6)
-    s.add_argument("--limite", type=int, default=200)
+    s = sub.add_parser("vencimientos", help="vergebene Verträge, die bald enden")
+    s.add_argument("--meses", type=int, default=6, help="Zeitraum in Monaten (6)")
+    s.add_argument("--limite", type=int, default=200, help="höchstens so viele Verträge (200)")
+    s.add_argument("--estimar", action="append", metavar="JAHR",
+                   help="liest die Historie dieser Jahre neu (z. B. 2024,2025,2026) und "
+                        "schätzt damit das Vertragsende vorhandener Einträge. Einmalig")
     s.set_defaults(func=cmd_vencimientos)
 
     # `competencia` era el nombre anterior de la pestaña y del comando. Se mantiene
     # como alias porque está escrito en el README de quien ya lo tenía instalado.
     s = sub.add_parser("adjudicatarios", aliases=["competencia"],
-                       help="Ranking der Auftragnehmer in der Nische")
-    s.add_argument("--limite", type=int, default=20)
+                       help="Rangliste der Auftragnehmer")
+    s.add_argument("--limite", type=int, default=20, help="höchstens so viele Unternehmen (20)")
     s.set_defaults(func=cmd_adjudicatarios)
 
     s = sub.add_parser("programar", help="automatischer Abruf jeden Morgen")
-    s.add_argument("--hora", type=int, default=8)
-    s.add_argument("--minuto", type=int, default=30)
-    s.add_argument("--desinstalar", action="store_true")
-    s.add_argument("--ver", action="store_true", help="nur den Zustand abfragen")
+    s.add_argument("--hora", type=int, default=8, help="Stunde (8)")
+    s.add_argument("--minuto", type=int, default=30, help="Minute (30)")
+    s.add_argument("--desinstalar", action="store_true", help="entfernt die Aufgabe")
+    s.add_argument("--ver", action="store_true", help="zeigt nur den Zustand")
     s.set_defaults(func=cmd_programar)
 
     s = sub.add_parser("estado", help="Zahlen und Zustand der Quellen")
     s.add_argument("--limpiar-cache", action="store_true",
-                   help="löscht die geladenen Archiv-ZIPs (ohne Datenverlust)")
+                   help="löscht die ZIP-Dateien der Historie (ohne Datenverlust)")
     s.set_defaults(func=cmd_estado)
 
     s = sub.add_parser("doctor", help="Selbstdiagnose: Zertifikate, Datenbank, Cache und Aufgabe")
     s.add_argument("--integridad", action="store_true",
-                   help="prüft zusätzlich, ob die Datenbank beschädigt ist (liest sie ganz, "
-                        "fast eine Minute)")
+                   help="prüft auch, ob die Datenbank beschädigt ist (liest sie "
+                        "komplett: fast eine Minute)")
     s.add_argument("--con-red", action="store_true",
-                   help="fragt GitHub nach einer neueren Version")
+                   help="fragt auch beim Bekanntmachungsservice an und sucht eine "
+                        "neuere Version auf GitHub")
     s.add_argument("--json", action="store_true",
-                   help="Ausgabe für die Anwendung, nicht zum Lesen")
+                   help="Ausgabe für die App, nicht zum Lesen")
     s.set_defaults(func=cmd_doctor)
 
-    s = sub.add_parser("actualizar", help="holt die neueste veröffentlichte Version des Programms")
+    s = sub.add_parser("actualizar", help="holt die neueste Version des Programms")
     s.add_argument("--solo-comprobar", action="store_true",
-                   help="sieht nach, ob es eine neue Version gibt, ohne etwas zu installieren")
+                   help="prüft nur, ob es eine neue Version gibt")
     s.add_argument("--json", action="store_true",
-                   help="Ausgabe für die Anwendung, nicht zum Lesen")
+                   help="Ausgabe für die App, nicht zum Lesen")
     s.set_defaults(func=cmd_actualizar)
 
     args = p.parse_args(argv)
@@ -597,10 +851,10 @@ def main(argv=None) -> int:
     try:
         return args.func(args)
     except FileNotFoundError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        print(f"Fehler: {exc}", file=sys.stderr)
         return 1
     except ValueError as exc:
-        print(f"Konfigurationsfehler: {exc}", file=sys.stderr)
+        print(f"Fehler in der Konfiguration: {exc}", file=sys.stderr)
         return 1
 
 

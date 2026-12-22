@@ -22,7 +22,10 @@ import unittest
 from pathlib import Path
 
 from radar import consultas, db
-from radar.model import Licitacion
+from radar.model import (
+    ESTADO_ADJUDICADA, ESTADO_ANULADA, ESTADO_DESCONOCIDO, ESTADO_EVALUACION,
+    ESTADO_PUBLICADA, ESTADO_RESUELTA, Licitacion,
+)
 
 
 class Base(unittest.TestCase):
@@ -46,7 +49,7 @@ class Base(unittest.TestCase):
         """Un anuncio con su match. `campos` va tal cual a `Licitacion`."""
         base = dict(
             fuente="prueba", id_externo=nombre, objeto=f"Concienciación {nombre}",
-            organo="Órgano", estado="veroeffentlicht", fecha_publicacion="2025-03-10",
+            organo="Órgano", estado=ESTADO_PUBLICADA, fecha_publicacion="2025-03-10",
         )
         base.update(campos)
         db.guardar(self.con, Licitacion(**base))
@@ -158,6 +161,31 @@ class TestCalendario(Base):
         self.assertEqual(c["mes_en_curso"], "2026-01")
         self.assertEqual((c["dias_con_datos"], c["dias_del_mes"]), (3, 31))
 
+    def test_el_corte_es_el_de_toda_la_base_y_no_el_de_lo_que_casa(self):
+        """Con la base al día, el 7 de noviembre decía «oct en curso, datos hasta el 14
+        oct»: lo último que había casado con los perfiles era del 14."""
+        self._añadir("casa", fecha_publicacion="2025-10-14")
+        db.guardar(self.con, Licitacion(fuente="prueba", id_externo="no-casa",
+                                        objeto="Obras de alcantarillado", organo="Otro",
+                                        estado=ESTADO_PUBLICADA, fecha_publicacion="2025-11-07"))
+        self.con.commit()
+        for perfil in (None, "p"):
+            with self.subTest(perfil=perfil):
+                c = consultas.analitica(self.con, perfil=perfil)["calendario"]
+                self.assertTrue(c["corte"].startswith("2025-11-07"))
+                self.assertEqual(c["mes_en_curso"], "2025-11")
+                self.assertEqual((c["dias_con_datos"], c["dias_del_mes"]), (7, 30))
+                self.assertEqual(c["meses"], [{"mes": "2025-10", "expedientes": 1}],
+                                 "lo que se cuenta sigue siendo solo lo que casa")
+
+    def test_una_fecha_futura_no_mueve_el_corte(self):
+        """Una errata de la fuente con fecha de 2099 daría por «en curso» un mes que no ha
+        empezado."""
+        self._añadir("uno", fecha_publicacion="2026-01-03")
+        self._añadir("errata", expediente="E/2", fecha_publicacion="2099-05-01")
+        c = consultas.analitica(self.con)["calendario"]
+        self.assertTrue(c["corte"].startswith("2026-01-03"))
+
     def test_los_dias_del_mes_salen_del_calendario_de_verdad(self):
         self._añadir("febrero-bisiesto", fecha_publicacion="2024-02-10")
         c = consultas.analitica(self.con)["calendario"]
@@ -247,7 +275,7 @@ class TestImportes(Base):
 
 class TestBajaDeAdjudicacion(Base):
     def _adjudicada(self, nombre, pres, adj, **campos):
-        return self._añadir(nombre, expediente=f"E/{nombre}", estado="zuschlag",
+        return self._añadir(nombre, expediente=f"E/{nombre}", estado=ESTADO_ADJUDICADA,
                             importe_sin_iva=pres, importe_adjudicacion=adj,
                             fecha_adjudicacion="2025-06-01", **campos)
 
@@ -268,7 +296,7 @@ class TestBajaDeAdjudicacion(Base):
         d = consultas.analitica(self.con)["baja"]
         self.assertEqual(d["comparables"], 1)
         self.assertEqual(d["mediana"], 20.0)
-        repetidos = next(e for e in d["excluidos"] if "wiederholt" in e["motivo"])
+        repetidos = next(e for e in d["excluidos"] if "gleich dem" in e["motivo"])
         self.assertEqual(repetidos["expedientes"], 1)
 
     def test_una_baja_imposible_no_entra_en_la_mediana(self):
@@ -279,7 +307,7 @@ class TestBajaDeAdjudicacion(Base):
         d = consultas.analitica(self.con)["baja"]
         self.assertEqual(d["comparables"], 1)
         self.assertEqual(d["mediana"], 15.0)
-        escalas = next(e for e in d["excluidos"] if "vergleichbare" in e["motivo"])
+        escalas = next(e for e in d["excluidos"] if "Größen" in e["motivo"])
         self.assertEqual(escalas["expedientes"], 1)
 
     def test_el_sobrecoste_se_cuenta_aparte(self):
@@ -294,16 +322,51 @@ class TestBajaDeAdjudicacion(Base):
         de bajas del 90%: aquí el anuncio de licitación no publica adjudicación y el de
         adjudicación no publica presupuesto, así que el expediente no es comparable."""
         self._añadir("licitacion", expediente="EXP/1", importe_sin_iva=1_000_000)
-        self._añadir("adjudicacion", expediente="EXP/1", estado="zuschlag",
+        self._añadir("adjudicacion", expediente="EXP/1", estado=ESTADO_ADJUDICADA,
                      importe_adjudicacion=100_000, fecha_adjudicacion="2025-06-01")
         d = consultas.analitica(self.con)["baja"]
         self.assertEqual(d["con_ambos_importes"], 0)
         self.assertIsNone(d["mediana"])
 
+    def test_varios_lotes_sin_el_importe_de_cada_uno_se_apartan_y_se_dice(self):
+        """El primer lote contra el presupuesto de todos: 400.000 de 1.000.000 parece una
+        baja del 60 % y se iría a «escalas», pero con 700.000 de un millón sería un 30 %
+        que sí entraría en la mediana, inventado."""
+        self._adjudicada("viejo", 1_000_000, 700_000,
+                         raw={"lotes": [{"lote": "1"}, {"lote": "2"}]})
+        self._adjudicada("bueno", 100_000, 90_000)
+        d = consultas.analitica(self.con)["baja"]
+        self.assertEqual((d["comparables"], d["mediana"]), (1, 10.0))
+        lotes = next(e for e in d["excluidos"] if "Lose" in e["motivo"])
+        self.assertEqual(lotes["expedientes"], 1)
+        self.assertEqual(d["con_ambos_importes"], 2)
+
+    def test_varios_lotes_con_el_importe_de_cada_uno_si_cuentan(self):
+        self._adjudicada("nuevo", 1_000_000, 800_000, raw={
+            "lotes": [{"lote": "1"}, {"lote": "2"}],
+            "adjudicaciones": [{"lote": "1", "adjudicatario": "A", "importe": "500000"},
+                               {"lote": "2", "adjudicatario": "B", "importe": "300000"}]})
+        d = consultas.analitica(self.con)["baja"]
+        self.assertEqual((d["comparables"], d["mediana"]), (1, 20.0))
+
+    def test_el_desglose_reparte_la_misma_baja(self):
+        """La barra de la Analítica y su desglose leen `_filas_baja`: la baja del desglose
+        es la del par ya corregido por lotes, no la de la fila."""
+        self._adjudicada("viejo", 1_000_000, 700_000,
+                         raw={"lotes": [{"lote": "1"}, {"lote": "2"}]})
+        self._adjudicada("desierto", 1_000_000, 300_000, raw={
+            "lotes": [{"lote": "1", "importe": 400_000}, {"lote": "2", "importe": 600_000}],
+            "adjudicaciones": [{"lote": "1", "adjudicatario": "A", "importe": "300000"},
+                               {"lote": "2", "adjudicatario": None, "importe": None}]})
+        filas = consultas._filas_baja(self.con, consultas.Ambito(), None, None)
+        self.assertEqual([(f["pres"], f["adj"]) for f in filas], [(400_000, 300_000)])
+
     def test_los_excluidos_cuadran_con_los_que_tienen_ambos_importes(self):
         self._adjudicada("repetido", 100_000, 100_000)
         self._adjudicada("escalas", 1_000_000, 10_000)
         self._adjudicada("sobrecoste", 100_000, 110_000)
+        self._adjudicada("lotes", 1_000_000, 700_000,
+                         raw={"lotes": [{"lote": "1"}, {"lote": "2"}]})
         self._adjudicada("bueno", 100_000, 90_000)
         d = consultas.analitica(self.con)["baja"]
         self.assertEqual(
@@ -314,8 +377,8 @@ class TestBajaDeAdjudicacion(Base):
 class TestCiclo(Base):
     def test_mide_el_recorrido_con_la_fecha_de_la_fuente(self):
         lic = self._añadir("normal", fecha_publicacion="2025-01-01")
-        self._version(lic, "veroeffentlicht", "2025-01-01")
-        self._version(lic, "zuschlag", "2025-04-01", anterior="veroeffentlicht")
+        self._version(lic, ESTADO_PUBLICADA, "2025-01-01")
+        self._version(lic, ESTADO_ADJUDICADA, "2025-04-01", anterior=ESTADO_PUBLICADA)
         d = consultas.analitica(self.con)["ciclo"]
         self.assertEqual(d["expedientes"], 1)
         self.assertEqual(d["mediana_dias"], 90)
@@ -324,9 +387,9 @@ class TestCiclo(Base):
         """El anuncio de adjudicación se publica como ficha propia y su primera versión
         ya lleva la fecha de la adjudicación. Aceptándolo, el 45,3% de los expedientes
         salía con cero días o menos y la mediana no significaba nada."""
-        lic = self._añadir("nacio-adjudicada", estado="zuschlag",
+        lic = self._añadir("nacio-adjudicada", estado=ESTADO_ADJUDICADA,
                            fecha_publicacion="2025-04-01")
-        self._version(lic, "zuschlag", "2025-04-01")
+        self._version(lic, ESTADO_ADJUDICADA, "2025-04-01")
         d = consultas.analitica(self.con)["ciclo"]
         self.assertEqual(d["expedientes"], 0)
 
@@ -334,8 +397,8 @@ class TestCiclo(Base):
         """Las 1,5 millones de versiones de la base real tienen todas la misma
         `detectado_en`, porque el histórico entró en una sola carga."""
         lic = self._añadir("con-fechas", fecha_publicacion="2025-01-01")
-        self._version(lic, "veroeffentlicht", "2025-01-01")
-        self._version(lic, "zuschlag", "2025-03-02", anterior="veroeffentlicht")
+        self._version(lic, ESTADO_PUBLICADA, "2025-01-01")
+        self._version(lic, ESTADO_ADJUDICADA, "2025-03-02", anterior=ESTADO_PUBLICADA)
         # Todas las versiones se detectaron hoy: si el bloque mirara ahí, daría 0 días.
         detectados = {f[0] for f in self.con.execute(
             "SELECT detectado_en FROM licitaciones_versiones")}
@@ -377,11 +440,11 @@ class TestCartera(Base):
 
     def test_el_plazo_abierto_cuadra_con_el_contador_de_la_cabecera(self):
         """Es el invariante que impide que la pestaña y la bandeja cuenten distinto."""
-        self._añadir("abierta", expediente="E/1", estado="veroeffentlicht",
+        self._añadir("abierta", expediente="E/1", estado=ESTADO_PUBLICADA,
                      fecha_limite_presentacion=self._sqlite_fecha("+10 days"))
-        self._añadir("vencida", expediente="E/2", estado="veroeffentlicht",
+        self._añadir("vencida", expediente="E/2", estado=ESTADO_PUBLICADA,
                      fecha_limite_presentacion=self._sqlite_fecha("-10 days"))
-        self._añadir("zuschlag", expediente="E/3", estado="zuschlag")
+        self._añadir("adjudicada", expediente="E/3", estado=ESTADO_ADJUDICADA)
         d = consultas.analitica(self.con)["cartera"]
         self.assertEqual(d["con_plazo_abierto"],
                          consultas.contar(self.con, solo_vivas=True))
@@ -390,37 +453,107 @@ class TestCartera(Base):
     def test_el_estado_es_el_del_anuncio_mas_reciente(self):
         """Contando todos los anuncios, un expediente adjudicado aparecería además como
         publicado y los estados sumarían más que el total."""
-        self._añadir("licitacion", expediente="EXP/1", estado="veroeffentlicht",
+        self._añadir("licitacion", expediente="EXP/1", estado=ESTADO_PUBLICADA,
                      fecha_publicacion="2025-01-01")
-        self._añadir("adjudicacion", expediente="EXP/1", estado="zuschlag",
+        self._añadir("adjudicacion", expediente="EXP/1", estado=ESTADO_ADJUDICADA,
                      fecha_publicacion="2025-06-01")
         d = consultas.analitica(self.con)["cartera"]
-        self.assertEqual(d["estados"], [{"estado": "zuschlag", "expedientes": 1}])
+        self.assertEqual(d["estados"], [{"estado": ESTADO_ADJUDICADA, "expedientes": 1}])
         self.assertEqual(sum(e["expedientes"] for e in d["estados"]), d["expedientes"])
 
     def test_dice_si_es_un_archivo_o_un_pipeline_segun_el_dato(self):
         """La frase no puede estar escrita a mano: el día que el usuario ingeste a diario
         durante meses, «esto es un archivo» dejará de ser verdad."""
         for i in range(30):
-            self._añadir(f"cerrada{i}", expediente=f"E/{i}", estado="aufgehoben")
+            self._añadir(f"cerrada{i}", expediente=f"E/{i}", estado=ESTADO_RESUELTA)
         self.assertTrue(consultas.analitica(self.con)["cartera"]["es_archivo_historico"])
 
         consultas._MEMO.clear()
         for i in range(10):
-            self._añadir(f"abierta{i}", expediente=f"A/{i}", estado="veroeffentlicht",
+            self._añadir(f"abierta{i}", expediente=f"A/{i}", estado=ESTADO_PUBLICADA,
                          fecha_limite_presentacion=self._sqlite_fecha("+10 days"))
         self.assertFalse(consultas.analitica(self.con)["cartera"]["es_archivo_historico"])
 
 
+class TestCarteraLlevaALaBandeja(Base):
+    """Cada cifra y cada tramo de «Qué tengo de verdad hoy» lleva a la Bandeja con un
+    filtro. El número de la lista tiene que ser el que se ha pulsado: si no, la cifra
+    vuelve a ser un número que no se puede comprobar, que es lo que motivó hacerlas
+    pulsables («413 coincidencias» no cuadraba con nada que se pudiera ver)."""
+
+    def setUp(self):
+        super().setUp()
+        mas10, menos10 = self._sqlite_fecha("+10 days"), self._sqlite_fecha("-10 days")
+        # Un expediente con dos anuncios: se publicó y luego se adjudicó.
+        self._añadir("lic", expediente="E/1", estado=ESTADO_PUBLICADA, fecha_publicacion="2025-01-01",
+                     fecha_limite_presentacion="2025-02-01", puntuacion=6.0)
+        self._añadir("adj", expediente="E/1", estado=ESTADO_ADJUDICADA, fecha_publicacion="2025-04-01")
+        self._añadir("abierta", expediente="E/2", estado=ESTADO_PUBLICADA,
+                     fecha_limite_presentacion=mas10, perfiles=("p", "q"), puntuacion=5.5)
+        self._añadir("vencida", expediente="E/3", estado=ESTADO_PUBLICADA,
+                     fecha_limite_presentacion=menos10, perfiles=("q",))
+        self._añadir("evaluando", expediente="E/4", estado=ESTADO_EVALUACION, puntuacion=5.0)
+        self._añadir("anulada", expediente="E/5", estado=ESTADO_ANULADA)
+        self._añadir("rara", expediente="E/6", estado=ESTADO_DESCONOCIDO, perfiles=("q",))
+        descartada = self._añadir("descartada", expediente="E/7", estado=ESTADO_PUBLICADA,
+                                  fecha_limite_presentacion=mas10, puntuacion=9.0)
+        db.fijar_revision(self.con, descartada, estado="descartado",
+                          motivo_descarte="fuera de nicho")
+        # Seguida y ya sin perfil: está en la Bandeja, pero el bloque no la cuenta.
+        seguida = self._añadir("seguida", expediente="E/8", estado=ESTADO_PUBLICADA,
+                               fecha_limite_presentacion=mas10, perfiles=())
+        db.fijar_revision(self.con, seguida, estado="siguiendo")
+        self.con.commit()
+
+    def comprobar(self, perfil):
+        consultas._MEMO.clear()
+        d = consultas.analitica(self.con, perfil=perfil)["cartera"]
+        base = dict(perfil=perfil, solo_casan=True)
+        contar = lambda **f: consultas.contar(self.con, **base, **f)  # noqa: E731
+        self.assertEqual(contar(solo_vivas=False), d["expedientes"])
+        self.assertEqual(contar(solo_vivas=True), d["con_plazo_abierto"])
+        self.assertEqual(contar(solo_vivas=False, cerradas=True), d["sin_plazo_abierto"])
+        self.assertEqual(d["con_plazo_abierto"] + d["sin_plazo_abierto"], d["expedientes"])
+        self.assertEqual(contar(solo_vivas=False, puntuacion_min=d["puntuacion_lista_corta"]),
+                         d["lista_corta"])
+        for f in d["fases"]:
+            with self.subTest(perfil=perfil, fase=f["clave"]):
+                self.assertEqual(contar(solo_vivas=False, fase=f["clave"]), f["expedientes"])
+        self.assertEqual(sum(f["expedientes"] for f in d["fases"]), d["expedientes"])
+        return d
+
+    def test_todas_las_cifras_cuadran_con_la_bandeja(self):
+        d = self.comprobar(None)
+        self.assertEqual((d["expedientes"], d["con_plazo_abierto"], d["lista_corta"]), (6, 1, 2))
+        self.assertEqual({f["clave"]: f["expedientes"] for f in d["fases"]},
+                         {"abiertas": 2, "evaluacion": 1, "adjudicadas": 1, "otras": 2})
+
+    def test_y_con_un_perfil(self):
+        self.comprobar("p")
+        self.comprobar("q")
+
+    def test_la_lista_es_la_del_ultimo_anuncio_del_expediente(self):
+        """E/1 se publicó y luego se adjudicó: no es «publicada», aunque uno de sus
+        anuncios lo fuera."""
+        r = consultas.bandeja(self.con, solo_vivas=False, solo_casan=True, fase="abiertas")
+        self.assertEqual({it["expediente"] for it in r["items"]}, {"E/2", "E/3"})
+        r = consultas.bandeja(self.con, solo_vivas=False, solo_casan=True, fase="adjudicadas")
+        self.assertEqual([it["id_externo"] for it in r["items"]], ["adj"])
+
+    def test_fase_desconocida_se_rechaza(self):
+        with self.assertRaises(ValueError):
+            consultas.contar(self.con, fase="inventada")
+
+
 class TestRenovaciones(Base):
     def test_cuenta_los_que_vencen_en_la_ventana_y_los_que_tienen_incumbente(self):
-        self._añadir("con-titular", expediente="E/1", estado="zuschlag",
-                     adjudicatario="Incumbente SL",
+        self._añadir("con-titular", expediente="E/1", estado=ESTADO_ADJUDICADA,
+                     adjudicatario="Incumbente GMBH",
                      fecha_fin_prevista=self._sqlite_fecha("+2 months"))
-        self._añadir("sin-titular", expediente="E/2", estado="zuschlag",
+        self._añadir("sin-titular", expediente="E/2", estado=ESTADO_ADJUDICADA,
                      fecha_fin_prevista=self._sqlite_fecha("+3 months"))
-        self._añadir("lejano", expediente="E/3", estado="zuschlag",
-                     adjudicatario="Otro SL",
+        self._añadir("lejano", expediente="E/3", estado=ESTADO_ADJUDICADA,
+                     adjudicatario="Otro GMBH",
                      fecha_fin_prevista=self._sqlite_fecha("+20 months"))
         d = consultas.analitica(self.con)["renovaciones"]
         self.assertEqual((d["expedientes"], d["con_incumbente"]), (2, 1))
@@ -429,8 +562,8 @@ class TestRenovaciones(Base):
         """«Vence en seis meses» es de ahora: filtrarlo por «publicados en 2026» daría un
         número que no significa nada, y un filtro que se ignora en silencio es peor que
         un filtro que falta."""
-        self._añadir("vieja-que-vence", estado="zuschlag",
-                     fecha_publicacion="2024-01-01", adjudicatario="Incumbente SL",
+        self._añadir("vieja-que-vence", estado=ESTADO_ADJUDICADA,
+                     fecha_publicacion="2024-01-01", adjudicatario="Incumbente GMBH",
                      fecha_fin_prevista=self._sqlite_fecha("+2 months"))
         d = consultas.analitica(self.con, desde="2026-01")
         self.assertEqual(d["generado_para"]["expedientes"], 0)
@@ -448,7 +581,7 @@ class TestComunidades(Base):
     """
 
     def _adjudicada(self, nombre, bundesland, importe, **campos):
-        return self._añadir(nombre, expediente=f"E/{nombre}", estado="zuschlag",
+        return self._añadir(nombre, expediente=f"E/{nombre}", estado=ESTADO_ADJUDICADA,
                             bundesland=bundesland, importe_adjudicacion=importe, **campos)
 
     def test_suma_por_comunidad_y_ordena_de_mas_a_menos(self):
@@ -469,7 +602,7 @@ class TestComunidades(Base):
         Madrid sigue siendo el de un solo contrato, no el de dos.
         """
         self._adjudicada("placsp", "Madrid", 100_000, fuente="prueba")
-        self._añadir("ted", expediente="E/otro", estado="zuschlag", bundesland=None,
+        self._añadir("ted", expediente="E/otro", estado=ESTADO_ADJUDICADA, bundesland=None,
                      importe_adjudicacion=100_000, fuente="ted")
         d = consultas.analitica(self.con)["comunidades"]["adjudicadas"]
         self.assertEqual([c["bundesland"] for c in d["comunidades"]], ["Madrid"])
@@ -503,7 +636,7 @@ class TestComunidades(Base):
         afectada: 51,9 M€ contra los 61,7 M€ reales.
         """
         for i, imp in enumerate((100_000, 60_000, 40_000)):
-            self._añadir(f"lote{i}", expediente="E/multi", estado="zuschlag",
+            self._añadir(f"lote{i}", expediente="E/multi", estado=ESTADO_ADJUDICADA,
                          bundesland="Cataluña", importe_adjudicacion=imp, lote_num=str(i + 1))
         d = consultas.analitica(self.con)["comunidades"]["adjudicadas"]
         self.assertEqual(d["comunidades"][0]["importe"], 200_000)
@@ -515,11 +648,11 @@ class TestComunidades(Base):
         Sumar en bruto daría 76,7 M€ para Cataluña en vez de 61,7: hay 59 pares
         (expediente, lote) con más de un anuncio. Dentro del lote manda el MAX.
         """
-        self._añadir("v1", expediente="E/rep", estado="zuschlag", bundesland="Cataluña",
+        self._añadir("v1", expediente="E/rep", estado=ESTADO_ADJUDICADA, bundesland="Cataluña",
                      importe_adjudicacion=50_000, lote_num="1")
-        self._añadir("v2", expediente="E/rep", estado="zuschlag", bundesland="Cataluña",
+        self._añadir("v2", expediente="E/rep", estado=ESTADO_ADJUDICADA, bundesland="Cataluña",
                      importe_adjudicacion=55_000, lote_num="1")
-        self._añadir("otro", expediente="E/rep", estado="zuschlag", bundesland="Cataluña",
+        self._añadir("otro", expediente="E/rep", estado=ESTADO_ADJUDICADA, bundesland="Cataluña",
                      importe_adjudicacion=30_000, lote_num="2")
         d = consultas.analitica(self.con)["comunidades"]["adjudicadas"]
         self.assertEqual(d["comunidades"][0]["importe"], 85_000,
@@ -527,9 +660,9 @@ class TestComunidades(Base):
 
     def test_un_expediente_sin_lotes_se_agrega_como_siempre(self):
         """PLACSP no publica lote, así que su republicación tiene que seguir dando el MAX."""
-        self._añadir("a", expediente="E/uno", estado="zuschlag", bundesland="Madrid",
+        self._añadir("a", expediente="E/uno", estado=ESTADO_ADJUDICADA, bundesland="Madrid",
                      importe_adjudicacion=100_000)
-        self._añadir("b", expediente="E/uno", estado="zuschlag", bundesland="Madrid",
+        self._añadir("b", expediente="E/uno", estado=ESTADO_ADJUDICADA, bundesland="Madrid",
                      importe_adjudicacion=120_000)
         d = consultas.analitica(self.con)["comunidades"]["adjudicadas"]
         self.assertEqual(d["comunidades"][0]["importe"], 120_000)
@@ -540,9 +673,9 @@ class TestComunidades(Base):
         Un recuento no lo desequilibra un contrato grande, y apartarlo escondería una
         licitación que existe y a la que se puede ir.
         """
-        self._añadir("normal", expediente="E/1", estado="zuschlag", bundesland="Madrid",
+        self._añadir("normal", expediente="E/1", estado=ESTADO_ADJUDICADA, bundesland="Madrid",
                      importe_adjudicacion=400_000)
-        self._añadir("marco", expediente="E/2", estado="zuschlag", bundesland="Madrid",
+        self._añadir("marco", expediente="E/2", estado=ESTADO_ADJUDICADA, bundesland="Madrid",
                      importe_adjudicacion=consultas.IMPORTE_MAXIMO_COMPARABLE + 1)
         d = consultas.analitica(self.con)["comunidades"]["adjudicadas"]
         self.assertEqual(d["comunidades"][0]["expedientes"], 1, "en las barras de dinero")
@@ -551,10 +684,10 @@ class TestComunidades(Base):
 
     def test_el_recuento_ordena_por_numero_y_no_por_dinero(self):
         """Los dos ordenes no coinciden, y ese desajuste es el motivo del gráfico."""
-        self._añadir("caro", expediente="E/caro", estado="zuschlag", bundesland="Madrid",
+        self._añadir("caro", expediente="E/caro", estado=ESTADO_ADJUDICADA, bundesland="Madrid",
                      importe_adjudicacion=900_000)
         for i in range(3):
-            self._añadir(f"barato{i}", expediente=f"E/b{i}", estado="zuschlag",
+            self._añadir(f"barato{i}", expediente=f"E/b{i}", estado=ESTADO_ADJUDICADA,
                          bundesland="Cataluña", importe_adjudicacion=10_000)
         d = consultas.analitica(self.con)["comunidades"]["adjudicadas"]
         self.assertEqual(d["comunidades"][0]["bundesland"], "Madrid", "por dinero manda Madrid")
@@ -574,7 +707,7 @@ class TestComunidades(Base):
         lo escondería justo cuando es lo único que se puede pelear.
         """
         self._adjudicada("vieja", "Madrid", 100_000, fecha_publicacion="2024-05-10")
-        self._añadir("viva", expediente="E/viva", estado="veroeffentlicht", bundesland="Madrid",
+        self._añadir("viva", expediente="E/viva", estado=ESTADO_PUBLICADA, bundesland="Madrid",
                      importe_sin_iva=70_000, fecha_publicacion="2024-05-10",
                      fecha_limite_presentacion=self._sqlite_fecha("+10 days"))
 
@@ -586,14 +719,14 @@ class TestComunidades(Base):
     def test_una_adjudicada_no_cuenta_como_dinero_vivo(self):
         """La fuente a veces deja el estado en vivo después de publicar la adjudicación,
         y ese dinero ya no está en juego."""
-        self._añadir("cerrada", expediente="E/c", estado="veroeffentlicht", bundesland="Madrid",
+        self._añadir("cerrada", expediente="E/c", estado=ESTADO_PUBLICADA, bundesland="Madrid",
                      importe_sin_iva=90_000, importe_adjudicacion=80_000,
                      fecha_limite_presentacion=self._sqlite_fecha("+10 days"))
         d = consultas.analitica(self.con)["comunidades"]["activas"]
         self.assertEqual(d["comunidades"], [])
 
     def test_el_plazo_vencido_no_es_dinero_vivo(self):
-        self._añadir("vencida", expediente="E/v", estado="veroeffentlicht", bundesland="Madrid",
+        self._añadir("vencida", expediente="E/v", estado=ESTADO_PUBLICADA, bundesland="Madrid",
                      importe_sin_iva=90_000,
                      fecha_limite_presentacion=self._sqlite_fecha("-1 day"))
         self.assertEqual(
@@ -624,7 +757,7 @@ class TestPlazo(Base):
         self.assertEqual(d["mediana_dias"], 20)
         self.assertEqual(d["con_ambas_fechas"], 2)
         motivos = {e["motivo"]: e["expedientes"] for e in d["excluidos"]}
-        self.assertEqual(motivos["die Frist war bei Veröffentlichung schon abgelaufen"], 1)
+        self.assertEqual(motivos["Frist bei Veröffentlichung schon abgelaufen"], 1)
 
     def test_los_tramos_son_una_particion_de_los_usables(self):
         for i, dias in enumerate((3, 12, 25, 40, 90)):
@@ -645,12 +778,11 @@ class TestPlazo(Base):
 
 
 class TestProcedimiento(Base):
-    def test_lo_que_llega_sin_traducir_no_parte_la_barra_en_dos(self):
-        """El conector ya traduce al ingerir, pero si un valor nuevo del servicio se cuela
-        en inglés, «Open» y «Offenes Verfahren» saldrían como dos barras de lo mismo."""
+    def test_el_codigo_y_su_nombre_son_el_mismo_procedimiento(self):
+        """Sin normalizar, «open» y «Offenes Verfahren» salen como dos barras de lo mismo."""
         self._añadir("de", expediente="E/1", procedimiento="Offenes Verfahren")
-        self._añadir("en", expediente="E/2", procedimiento="Open")
-        self._añadir("en2", expediente="E/3", procedimiento="Restricted")
+        self._añadir("codigo", expediente="E/2", procedimiento="open")
+        self._añadir("otro", expediente="E/3", procedimiento="restricted")
         d = consultas.analitica(self.con)["procedimiento"]
         reparto = {x["procedimiento"]: x["expedientes"] for x in d["procedimientos"]}
         self.assertEqual(reparto["Offenes Verfahren"], 2)
@@ -669,7 +801,7 @@ class TestProcedimiento(Base):
         for i in range(consultas.TOP_PROCEDIMIENTOS + 3):
             self._añadir(f"p{i}", expediente=f"E/{i}", procedimiento=f"Tipo {i}")
         d = consultas.analitica(self.con)["procedimiento"]
-        self.assertEqual(d["procedimientos"][-1]["procedimiento"], "übrige")
+        self.assertEqual(d["procedimientos"][-1]["procedimiento"], "Rest")
         self.assertEqual(sum(x["expedientes"] for x in d["procedimientos"]),
                          d["expedientes"])
 

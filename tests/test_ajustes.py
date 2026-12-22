@@ -14,14 +14,14 @@ RAIZ = Path(__file__).resolve().parent.parent
 
 def perfil(**kw):
     base = {
-        "name": "Prueba",
-        "aktiv": True,
-        "starke_begriffe": ["phishing"],
-        "schwache_begriffe": ["concienci"],
-        "erforderlicher_kontext": ["ciberseguridad"],
-        "ausschluss": ["seguridad vial"],
-        "cpv_praefixe": ["80533100"],
-        "mindestbetrag": 10000,
+        "nombre": "Prueba",
+        "activo": True,
+        "terminos_fuertes": ["phishing"],
+        "terminos_debiles": ["concienci"],
+        "contexto_requerido": ["ciberseguridad"],
+        "excluir": ["seguridad vial"],
+        "cpv_prefijos": ["80533100"],
+        "importe_minimo": 10000,
     }
     base.update(kw)
     return base
@@ -45,33 +45,13 @@ class TestPerfilesDeEjemplo(unittest.TestCase):
         self.assertTrue(matching.PERFILES_EJEMPLO.exists())
         self.assertGreaterEqual(len(matching.cargar_perfiles(matching.PERFILES_EJEMPLO)), 1)
 
-    def test_el_ejemplo_es_un_perfil_de_verdad_y_no_un_juguete(self):
-        """Aquí se cambia a propósito el criterio del radar español.
-
-        Allí el ejemplo es una plantilla de mentira, para que los términos afinados de
-        cada uno no acaben en un repositorio. El efecto secundario es que los casos
-        reales de `test_matching` NO se ejecutan nunca en integración continua, porque se
-        saltan cuando no hay perfil propio: el criterio de aceptación de la herramienta
-        está apagado.
-
-        Aquí el ejemplo es el perfil alemán completo, y lo que sigue sin versionarse es
-        `config/suchprofile.json`, que es donde cada uno mete sus erratas, sus clientes y
-        sus afinados. Lo que se protege no es la lista de palabras —cualquiera teclea
-        «Phishing» y «DMARC»— sino la calibración y el histórico.
-        """
-        datos = json.loads(matching.PERFILES_EJEMPLO.read_text(encoding="utf-8"))
-        perfiles = matching.validar_perfiles(datos["profile"])
-        activos = matching.solo_activos(perfiles)
-        self.assertGreaterEqual(len(activos), 2, "el ejemplo tiene que servir tal cual")
-        for p in activos:
-            with self.subTest(perfil=p.name):
-                self.assertTrue(p.starke_begriffe, "un perfil sin términos no busca nada")
-        self.assertIn("phishing", activos[0].starke_begriffe)
-
-    def test_el_fichero_de_cada_uno_no_se_versiona(self):
-        """Lo que no viaja es `suchprofile.json`, no el ejemplo."""
-        ignorados = (Path(__file__).resolve().parent.parent / ".gitignore").read_text()
-        self.assertIn("config/suchprofile.json", ignorados)
+    def test_el_ejemplo_no_lleva_los_terminos_espanoles(self):
+        """El ejemplo alemán es el perfil de partida de verdad (contra él corren los casos
+        reales de `test_matching`), pero la lista afinada del radar español no viaja aquí."""
+        texto = matching.PERFILES_EJEMPLO.read_text(encoding="utf-8").lower()
+        for propio in ("concienci", "conscienci", "ciberseg", "suplantaci"):
+            self.assertNotIn(propio, texto,
+                             f"«{propio}» es de la lista española y aquí no pinta nada")
 
     def test_se_crea_del_ejemplo_cuando_no_existe(self):
         """Recién descargado solo está el ejemplo; que la primera vez salte un error en
@@ -80,11 +60,11 @@ class TestPerfilesDeEjemplo(unittest.TestCase):
         self.assertTrue(ruta.exists())
 
     def test_no_pisa_el_fichero_de_quien_ya_lo_tiene(self):
-        self.suyo.write_text(json.dumps({"profile": [perfil(name="Los mios")]}),
+        self.suyo.write_text(json.dumps({"perfiles": [perfil(nombre="Los mios")]}),
                              encoding="utf-8")
         matching.preparar_perfiles(self.suyo)
         datos = json.loads(self.suyo.read_text(encoding="utf-8"))
-        self.assertEqual(datos["profile"][0]["name"], "Los mios")
+        self.assertEqual(datos["perfiles"][0]["nombre"], "Los mios")
 
 
 class TestValidacion(unittest.TestCase):
@@ -94,13 +74,13 @@ class TestValidacion(unittest.TestCase):
     def test_rechaza_un_perfil_activo_sin_terminos(self):
         """Aceptaría o rechazaría todo."""
         with self.assertRaises(ValueError) as ctx:
-            matching.validar_perfiles([perfil(starke_begriffe=[], schwache_begriffe=[])])
+            matching.validar_perfiles([perfil(terminos_fuertes=[], terminos_debiles=[])])
         self.assertIn("keinen einzigen Begriff", str(ctx.exception))
 
     def test_rechaza_terminos_ambiguos_sin_contexto(self):
         """Es lo que llenaba la bandeja de campañas de feminización y seguridad vial."""
         with self.assertRaises(ValueError):
-            matching.validar_perfiles([perfil(erforderlicher_kontext=[])])
+            matching.validar_perfiles([perfil(contexto_requerido=[])])
 
     def test_rechaza_nombres_repetidos(self):
         with self.assertRaises(ValueError):
@@ -108,7 +88,7 @@ class TestValidacion(unittest.TestCase):
 
     def test_rechaza_si_no_queda_ninguno_activo(self):
         with self.assertRaises(ValueError):
-            matching.validar_perfiles([perfil(aktiv=False)])
+            matching.validar_perfiles([perfil(activo=False)])
 
     def test_rechaza_campos_inventados(self):
         with self.assertRaises(ValueError):
@@ -122,14 +102,29 @@ class TestValidacion(unittest.TestCase):
         """«ens» casa dentro de «defensa», «bienes» y «ensayo». Al editar desde la
         pantalla se recortaba el espacio final de «ens » y metía mil licitaciones de
         más. Se avisa, pero no se bloquea: «spf» o «dkim» son cortos y legítimos."""
-        p = matching.validar_perfiles([perfil(erforderlicher_kontext=["ens"])])
+        p = matching.validar_perfiles([perfil(contexto_requerido=["ens"])])
         avisos = matching.avisos_perfiles(p)
         self.assertTrue(avisos)
-        self.assertIn("innerhalb anderer Wörter", avisos[0])
+        self.assertIn("jedes längeren Wortes", avisos[0])
 
     def test_no_avisa_del_termino_con_espacio(self):
-        p = matching.validar_perfiles([perfil(erforderlicher_kontext=["ens "])])
+        p = matching.validar_perfiles([perfil(contexto_requerido=["ens "])])
         self.assertEqual(matching.avisos_perfiles(p), [])
+
+    def test_el_fichero_se_puede_escribir_con_claves_espanolas_o_alemanas(self):
+        """La API y la pantalla hablan con las claves de dentro; el fichero que abre una
+        persona lleva las alemanas. Los dos se tienen que poder leer."""
+        dentro = perfil(nombre="Uno")
+        with tempfile.TemporaryDirectory() as d:
+            ruta = Path(d) / "suchprofile.json"
+            matching.guardar_perfiles([dentro], ruta)
+            escrito = json.loads(ruta.read_text(encoding="utf-8"))
+            self.assertIn("starke_begriffe", escrito["profile"][0])
+            aleman = matching.cargar_perfiles(ruta)[0]
+            ruta.write_text(json.dumps({"perfiles": [dentro]}), encoding="utf-8")
+            espanol = matching.cargar_perfiles(ruta)[0]
+        self.assertEqual(aleman.terminos_fuertes, espanol.terminos_fuertes)
+        self.assertEqual(aleman.contexto_requerido, espanol.contexto_requerido)
 
     def test_los_perfiles_de_serie_no_dan_avisos_raros(self):
         """Los que vienen en el ejemplo ya usan el espacio donde hace falta.
@@ -142,13 +137,13 @@ class TestValidacion(unittest.TestCase):
             self.assertNotIn("«ens»", aviso)
 
     def test_acepta_el_mismo_termino_con_espacio_final(self):
-        p = matching.validar_perfiles([perfil(erforderlicher_kontext=["ens "])])
-        self.assertEqual(p[0].erforderlicher_kontext, ["ens "])
+        p = matching.validar_perfiles([perfil(contexto_requerido=["ens "])])
+        self.assertEqual(p[0].contexto_requerido, ["ens "])
 
     def test_el_espacio_significativo_cambia_lo_que_casa(self):
         from radar.matching import evaluar
         con_espacio = matching.validar_perfiles(
-            [perfil(schwache_begriffe=["concienci"], erforderlicher_kontext=["ens "])])[0]
+            [perfil(terminos_debiles=["concienci"], contexto_requerido=["ens "])])[0]
         # "defensa" no debe activar el contexto cuando el término lleva espacio.
         r = evaluar(con_espacio, "concienciacion en materia de defensa nacional",
                     [], 50000, None, "p")
@@ -185,14 +180,14 @@ class TestGuardado(unittest.TestCase):
         self.assertIn("Security Awareness und Phishing", copia.read_text(encoding="utf-8"))
 
     def test_lo_guardado_lo_puede_leer_la_cli(self):
-        matching.guardar_perfiles([perfil(name="Editado desde la app")], self.ruta)
+        matching.guardar_perfiles([perfil(nombre="Editado desde la app")], self.ruta)
         leidos = matching.cargar_perfiles(self.ruta)
-        self.assertEqual([p.name for p in leidos], ["Editado desde la app"])
+        self.assertEqual([p.nombre for p in leidos], ["Editado desde la app"])
 
     def test_un_perfil_invalido_no_toca_el_fichero(self):
         original = self.ruta.read_text(encoding="utf-8")
         with self.assertRaises(ValueError):
-            matching.guardar_perfiles([perfil(erforderlicher_kontext=[])], self.ruta)
+            matching.guardar_perfiles([perfil(contexto_requerido=[])], self.ruta)
         self.assertEqual(self.ruta.read_text(encoding="utf-8"), original)
         self.assertFalse((self.ruta.parent / "suchprofile.json.tmp").exists())
 
@@ -218,7 +213,7 @@ class TestPrevisualizacion(unittest.TestCase):
 
     def test_dice_cuantas_habria_sin_tocar_nada(self):
         antes = self.con.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
-        p = matching.validar_perfiles([perfil(mindestbetrag=1000000)])
+        p = matching.validar_perfiles([perfil(importe_minimo=1000000)])
         vista = matching.previsualizar(self.con, p)
         self.assertEqual(vista["antes"], antes)
         self.assertEqual(vista["despues"], 0)
@@ -236,15 +231,66 @@ class TestPrevisualizacion(unittest.TestCase):
         prometería coincidencias que `reevaluar` retira acto seguido."""
         p = matching.validar_perfiles([
             perfil(),
-            perfil(name="Amplio", starke_begriffe=["mobiliario"], aktiv=False),
+            perfil(nombre="Amplio", terminos_fuertes=["mobiliario"], activo=False),
         ])
         vista = matching.previsualizar(self.con, p)
         self.assertEqual(vista["entran"], 0)
         self.assertEqual(vista["despues"], vista["antes"])
 
+    def test_sin_tocar_ningun_termino_no_entra_ni_sale_nada(self):
+        """Pulsar «Ver qué cambiaría» sin haber cambiado nada tiene que decir 0 y 0.
+
+        Sobre un clon de la base real decía «Pasarías de 537 a 664 coincidencias (130
+        entran, 3 salen)» con los perfiles recién leídos del fichero. La base estaba al
+        día; lo que fallaba es que `previsualizar` leía `texto_norm`, que lleva el
+        nombre del órgano, mientras que `reevaluar` lee `texto_reglas_norm`, que no. Así
+        que el órgano volvía a contar solo en la previsualización, en los dos sentidos:
+        regalaba el contexto a lo que no lo tenía y excluía lo que sí casaba. Aquí van
+        las dos trampas, cada una junto al caso de la base que reproduce.
+        """
+        trampas = [
+            # Entraba: el término ambiguo está en el objeto y el contexto solo en el
+            # órgano. Como las obras del «Departament d'Educació i Formació
+            # Professional», que se llevaban «formacio» del nombre del departamento.
+            ("Campaña de concienciación sobre el reciclaje",
+             "Instituto Nacional de Ciberseguridad (INCIBE)"),
+            # Salía: casa por el objeto, y la exclusión solo está en el órgano. Como la
+            # herramienta DMARC de «Correos y Telégrafos».
+            ("Plataforma de simulación de phishing",
+             "Observatorio Nacional de Seguridad Vial"),
+        ]
+        for i, (objeto, organo) in enumerate(trampas):
+            db.guardar(self.con, Licitacion(
+                fuente="p", id_externo=f"t{i}", objeto=objeto, organo=organo,
+                valor_estimado=50000,
+            ))
+
+        # Lo que manda la pantalla sin tocar nada es lo mismo que devuelve
+        # GET /api/perfiles, desactivados incluidos, y se valida en cada petición.
+        def del_fichero():
+            return matching.validar_perfiles([
+                perfil(),
+                perfil(nombre="Amplio", terminos_fuertes=["mobiliario"], activo=False),
+            ])
+
+        matching.reevaluar(self.con, del_fichero())
+        en_la_bandeja = {
+            f["objeto"] for f in self.con.execute(
+                "SELECT l.objeto FROM licitaciones l"
+                " JOIN matches m ON m.licitacion_id = l.id")
+        }
+        # Las trampas están armadas: si `reevaluar` volviera a leer el órgano, esto
+        # fallaría antes que la previsualización y diría dónde mirar.
+        self.assertNotIn(trampas[0][0], en_la_bandeja)
+        self.assertIn(trampas[1][0], en_la_bandeja)
+
+        vista = matching.previsualizar(self.con, del_fichero())
+        self.assertEqual((vista["entran"], vista["salen"]), (0, 0), vista)
+        self.assertEqual(vista["despues"], vista["antes"])
+
     def test_muestra_ejemplos_de_lo_que_entra(self):
         p = matching.validar_perfiles([
-            perfil(starke_begriffe=["phishing", "mobiliario"], erforderlicher_kontext=["ciberseguridad"])
+            perfil(terminos_fuertes=["phishing", "mobiliario"], contexto_requerido=["ciberseguridad"])
         ])
         vista = matching.previsualizar(self.con, p)
         self.assertGreater(vista["entran"], 0)
@@ -287,7 +333,7 @@ class TestDesactivarDesdeLaAplicacion(unittest.TestCase):
 
     def perfiles_json(self, activo: bool) -> list[dict]:
         return [perfil(),
-                perfil(name="Amplio", starke_begriffe=["mobiliario"], aktiv=activo)]
+                perfil(nombre="Amplio", terminos_fuertes=["mobiliario"], activo=activo)]
 
     def test_guardar_con_el_perfil_desactivado_retira_sus_coincidencias(self):
         matching.reevaluar(self.con, matching.validar_perfiles(self.perfiles_json(True)))

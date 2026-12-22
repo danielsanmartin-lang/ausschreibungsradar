@@ -17,15 +17,21 @@
 // Dos cosas que parecen detalles y no lo son, explicadas donde ocurren: el menú
 // «Edición» hay que construirlo a mano o no funcionan ⌘C y ⌘V dentro de la web, y al
 // salir hay que matar el servidor pero NO la ingesta.
+//
+// Desde la 2.4, además, cerrar la ventana no cierra la aplicación —se queda en el Dock,
+// como Slack o Mail— porque el servidor busca solo cada pocas horas y esta ventana es la
+// que pone el aviso de macOS cuando llega algo (ver «Avisos»). ⌘Q sí lo para todo.
 
 import AppKit
+import UniformTypeIdentifiers
+import UserNotifications
 import WebKit
 
 // MARK: - Registro
 
 /// Traza a stderr. Invisible al hacer doble clic, legible al arrancar el binario a mano:
 ///
-///     "Ausschreibungsradar.app/Contents/MacOS/radar"
+///     "Ausschreibungsradar.app/Contents/MacOS/ausschreibungsradar"
 ///
 /// Existe porque la primera versión se quedaba en «Arrancando el radar…» sin decir por
 /// qué, y desde fuera no había manera de saber si el problema era Python, la carpeta o
@@ -41,6 +47,27 @@ enum Ajustes {
     static let host = "127.0.0.1"
     static var base: URL { URL(string: "http://\(host):\(puerto)/")! }
 
+    /// La última carpeta en la que se guardó una exportación (Excel, CSV o PDF). La
+    /// próxima vez el diálogo de guardar se abre ahí; la primera, en Descargas.
+    static let claveCarpetaExportar = "carpetaExportar"
+
+    static func carpetaExportar() -> URL {
+        if let ruta = UserDefaults.standard.string(forKey: claveCarpetaExportar) {
+            var esCarpeta: ObjCBool = false
+            if FileManager.default.fileExists(atPath: ruta, isDirectory: &esCarpeta),
+               esCarpeta.boolValue {
+                return URL(fileURLWithPath: ruta, isDirectory: true)
+            }
+        }
+        return FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
+    }
+
+    static func recordarCarpeta(de fichero: URL) {
+        UserDefaults.standard.set(fichero.deletingLastPathComponent().path,
+                                  forKey: claveCarpetaExportar)
+    }
+
     /// Donde está el programa: la carpeta que tiene `radar.py`.
     ///
     /// Se mira en dos sitios, y el orden importa:
@@ -54,6 +81,16 @@ enum Ajustes {
     ///    la app en la carpeta del repositorio y se quiere que use ESE código y ESA
     ///    base, no una copia congelada dentro del bundle. Sin esto, cada cambio en el
     ///    Python obligaría a volver a montar la app para verlo.
+    /// 3. **La copia de trabajo recordada.** Cada vez que arranca desde el repositorio,
+    ///    la app apunta esa carpeta en sus preferencias. Si luego se arrastra a
+    ///    Aplicaciones, o se abre otra copia de la app en este mismo Mac, sigue usando
+    ///    ese repositorio y su base en lugar de estrenar una vacía en Application
+    ///    Support y ponerse a descargar el histórico. A un compañero no le afecta: su
+    ///    app nunca ha arrancado desde un repositorio y no tiene nada apuntado. Para
+    ///    probar aquí la experiencia de un compañero:
+    ///    `defaults delete app.zepo.ausschreibungsradar carpetaProyecto`.
+    static let claveProyecto = "carpetaProyecto"
+
     static func raizProyecto() -> URL? {
         let fm = FileManager.default
         let tiene = { (u: URL) in
@@ -64,8 +101,20 @@ enum Ajustes {
         // del repositorio, se desarrolla contra el repositorio.
         var candidata = Bundle.main.bundleURL.deletingLastPathComponent()
         for _ in 0..<5 {
-            if tiene(candidata) { return candidata }
+            if tiene(candidata) {
+                UserDefaults.standard.set(candidata.path, forKey: claveProyecto)
+                return candidata
+            }
             candidata = candidata.deletingLastPathComponent()
+        }
+
+        // Fuera del repositorio, el que se usó la última vez, si sigue ahí.
+        if let ruta = UserDefaults.standard.string(forKey: claveProyecto) {
+            let recordada = URL(fileURLWithPath: ruta, isDirectory: true)
+            if tiene(recordada) {
+                traza("außerhalb des Repositorys; verwende das gemerkte")
+                return recordada
+            }
         }
 
         if let recursos = Bundle.main.resourceURL, tiene(recursos) { return recursos }
@@ -202,27 +251,27 @@ final class Servidor {
             switch self {
             case .sinPython:
                 return """
-                No encuentro un Python 3.9 o superior, y sin él esto no arranca.
+                Kein Python 3.9 oder neuer gefunden, und ohne das startet hier nichts.
 
-                macOS ya no lo trae: Apple lo retiró del sistema en Catalina, así que en \
-                un Mac recién estrenado hay que instalarlo una vez desde \
-                python.org/downloads/macos. Si usas Homebrew: brew install python3
+                macOS bringt es nicht mehr mit: Apple hat Python mit Catalina aus dem \
+                System entfernt. Auf einem neuen Mac installierst du es deshalb einmal von \
+                python.org/downloads/macos. Mit Homebrew: brew install python3
                 """
             case .sinProyecto:
                 return """
-                Esta copia de la aplicación está incompleta: no lleva el programa dentro.
+                Diese Kopie der App ist unvollständig: Das Programm fehlt darin.
 
-                Vuelve a montarla con «python3 herramientas/construir_app.py», o pide \
-                una copia nueva a quien te la pasó.
+                Baue sie mit „python3 herramientas/construir_app.py“ neu, oder lass dir \
+                eine neue Kopie geben.
                 """
             case .noArranca(let motivo):
-                return "El servidor no ha llegado a contestar.\n\n\(motivo)"
+                return "Der Server hat nicht geantwortet.\n\n\(motivo)"
             }
         }
     }
 
     func arrancar() throws {
-        traza("comprobando si ya hay un servidor en \(Ajustes.puerto)…")
+        traza("prüfe, ob auf Port \(Ajustes.puerto) schon ein Server läuft …")
         if Servidor.responde() {
             traza("ja: wird wiederverwendet")
             // Ya hay uno. Se reutiliza en lugar de fallar por el puerto ocupado: es lo
@@ -235,12 +284,12 @@ final class Servidor {
                   + "(\(Bundle.main.bundleURL.path))")
             throw Fallo.sinProyecto
         }
-        traza("proyecto en \(raiz.path)")
+        traza("Projekt in \(raiz.path)")
         guard let python = Python.localizar() else {
             traza("kein brauchbares Python 3.9+")
             throw Fallo.sinPython
         }
-        traza("python en \(python)")
+        traza("Python in \(python)")
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: python)
@@ -265,11 +314,11 @@ final class Servidor {
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch {
-            traza("no se pudo lanzar: \(error.localizedDescription)")
+            traza("Start fehlgeschlagen: \(error.localizedDescription)")
             throw Fallo.noArranca(error.localizedDescription)
         }
         proceso = p
-        traza("servidor lanzado (pid \(p.processIdentifier))")
+        traza("Server gestartet (PID \(p.processIdentifier))")
     }
 
     /// Espera a que conteste, sondeando. Devuelve en el hilo principal.
@@ -285,18 +334,27 @@ final class Servidor {
                     let codigo = p.terminationStatus
                     DispatchQueue.main.async {
                         listo(.failure(Fallo.noArranca(
-                            "Der Python-Prozess endete mit Code \(codigo). "
-                            + "Versuch, ihn von Hand mit „python3 radar.py serve“ zu starten, "
-                            + "um zu sehen, was er sagt.")))
+                            "Der Python-Prozess wurde mit Code \(codigo) beendet. "
+                            + "Starte ihn im Terminal mit „python3 radar.py serve“, "
+                            + "um zu sehen, was er meldet.")))
                     }
                     return
                 }
                 Thread.sleep(forTimeInterval: 1)
             }
             DispatchQueue.main.async {
-                listo(.failure(Fallo.noArranca("Ha pasado \(segundos) s sin respuesta.")))
+                listo(.failure(Fallo.noArranca("Nach \(segundos) Sekunden kam noch keine Antwort.")))
             }
         }
+    }
+
+    /// El PID del servidor si es nuestro, o 0. Lo necesita el script que vuelve a abrir
+    /// la app: tiene que esperar a que este servidor suelte el puerto, o la app nueva lo
+    /// encontraría todavía contestando, lo daría por «ajeno» y se quedaría sin servidor
+    /// en cuanto terminara de morirse.
+    var pidPropio: Int32 {
+        guard !ajeno, let p = proceso, p.isRunning else { return 0 }
+        return p.processIdentifier
     }
 
     /// Para el servidor. NO toca la ingesta.
@@ -315,14 +373,44 @@ final class Servidor {
     }
 }
 
+// MARK: - La franja de arriba
+
+/// Por dónde se arrastra la ventana. Con la barra de título integrada, como en Zepo Desk,
+/// la web llega hasta arriba del todo, y un WKWebView se queda todos los clics que caen
+/// encima: sin esta vista la ventana no se podría mover. Va por encima de la web y ocupa
+/// la misma franja que la web deja libre (`--franja` en `styles.css`), así que no tapa
+/// nada que se pueda pulsar. El doble clic hace lo que diga Ajustes del Sistema —ampliar,
+/// minimizar o nada—, igual que en cualquier barra de título.
+final class ZonaArrastre: NSView {
+    override var mouseDownCanMoveWindow: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let ventana = window else { return }
+        if event.clickCount == 2 {
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+            case "Minimize": ventana.performMiniaturize(nil)
+            case "None": break
+            default: ventana.performZoom(nil)
+            }
+            return
+        }
+        ventana.performDrag(with: event)
+    }
+}
+
 // MARK: - La aplicación
 
 final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
-                      WKUIDelegate, WKDownloadDelegate {
+                      WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler,
+                      UNUserNotificationCenterDelegate {
     private let servidor = Servidor()
     private var ventana: NSWindow!
     private var web: WKWebView!
     private var aviso: NSTextField!
+    /// Pregunta al servidor cada minuto si hay algo que avisar (ver «Avisos»).
+    private var relojAvisos: Timer?
+    /// Que App Nap no duerma el reloj de los avisos con la ventana cerrada.
+    private var actividad: NSObjectProtocol?
 
     // MARK: Ciclo de vida
 
@@ -330,6 +418,14 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         construirMenu()
         construirVentana()
 
+        // Primero lo propio: si el código ya es de una versión más nueva que esta
+        // ventana, se rehace y se vuelve a abrir antes de arrancar nada. Lo de preguntar
+        // a GitHub por versiones nuevas lo hace después la pantalla de arranque de la web.
+        if ponerAlDiaLaVentana() { return }
+        arrancarServidor()
+    }
+
+    private func arrancarServidor() {
         do {
             try servidor.arrancar()
         } catch {
@@ -337,6 +433,7 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
             return
         }
 
+        aviso.isHidden = false
         aviso.stringValue = servidor.ajeno
             ? "Verbindung zum bereits laufenden Radar …"
             : "Radar wird gestartet …"
@@ -348,12 +445,7 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
                 self.aviso.isHidden = true
                 self.web.isHidden = false
                 self.web.load(URLRequest(url: Ajustes.base))
-                // Primero lo propio: si el actualizador ya trajo código nuevo, esta
-                // ventana es la vieja y hay que rehacerla antes de ir a preguntar a
-                // GitHub si hay otra versión más.
-                if !self.avisarSiElBundleSeQuedoAtras() {
-                    self.comprobarVersion()
-                }
+                self.empezarAvisos()
             case .failure(let error):
                 self.mostrarFalloYSalir(error)
             }
@@ -361,13 +453,32 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        relojAvisos?.invalidate()
+        if let actividad { ProcessInfo.processInfo.endActivity(actividad) }
         servidor.parar()
     }
 
-    /// Es una app de una sola ventana: sin ella no hay nada que representar, y dejarla
-    /// viva dejaría el servidor de Python corriendo sin que se vea por ningún sitio.
+    /// Cerrar la ventana NO cierra la aplicación, como en Slack o en Mail. Hasta la 2.3
+    /// sí: era una app de una sola ventana y dejarla viva dejaba el servidor corriendo
+    /// sin que se viera. Ahora ese servidor busca solo cada pocas horas y esta ventana es
+    /// la que avisa de lo que llega, así que tiene que seguir viva con la ventana
+    /// cerrada. Se ve igual que cualquier otra: el punto bajo el icono del Dock. ⌘Q la
+    /// cierra de verdad y para el servidor (`applicationWillTerminate`).
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        false
+    }
+
+    /// Un clic en el icono del Dock con la ventana cerrada la vuelve a abrir.
+    func applicationShouldHandleReopen(_ sender: NSApplication,
+                                       hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { mostrarVentana() }
+        return true
+    }
+
+    private func mostrarVentana() {
+        if ventana.isMiniaturized { ventana.deminiaturize(nil) }
+        ventana.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     // MARK: Ventana
@@ -377,18 +488,48 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
             backing: .buffered, defer: false)
+        // El título se queda para el menú Ventana y Mission Control, pero no se pinta: la
+        // barra de título va integrada, como en Zepo Desk, y la barra lateral de la web sube
+        // hasta los botones de cerrar y minimizar.
         ventana.title = "Ausschreibungsradar"
-        ventana.titlebarAppearsTransparent = false
+        ventana.titleVisibility = .hidden
+        ventana.titlebarAppearsTransparent = true
+        // Una barra de herramientas vacía y unificada no es para poner nada en ella: es lo
+        // que baja los botones de la ventana al centro de una franja de 52 px, a la altura
+        // del logo de la barra lateral. Sin ella quedan pegados al borde de arriba.
+        ventana.toolbar = NSToolbar(identifier: "radar")
+        ventana.toolbarStyle = .unified
         // Por debajo de esto la bandeja empieza a apilar los filtros en cuatro líneas.
         ventana.minSize = NSSize(width: 820, height: 560)
         // Recuerda tamaño y posición sin que haya que guardar preferencias a mano.
         ventana.setFrameAutosaveName("ventana-radar")
+        // Al cerrarla solo se esconde: la aplicación sigue en el Dock y la reabre igual
+        // que estaba, con la misma página cargada (ver `applicationShouldHandleReopen`).
+        ventana.isReleasedWhenClosed = false
 
         let configuracion = WKWebViewConfiguration()
         // El servidor manda `Cache-Control: no-store`, pero un almacén persistente
         // igualmente guardaría el localStorage de la bandeja —el orden elegido, los
         // avisos descartados— que es justo lo que se quiere conservar entre arranques.
         configuracion.websiteDataStore = .default()
+        // El puente con la pantalla de arranque: cuando instala una versión nueva, es la
+        // web la que sabe que ha terminado y la ventana la única que puede cerrarse y
+        // volver a abrirse. `window.webkit.messageHandlers.radar.postMessage(…)`.
+        configuracion.userContentController.add(self, name: "radar")
+        // Lo que sabe hacer esta ventana, para que la web no le pida lo que no sabe. Una
+        // ventana vieja con código nuevo —la copia de Aplicaciones que usa el repositorio
+        // antes de ponerse al día— recibía «pdf» y no hacía nada, sin decir por qué.
+        let capacidades = ["pdf", "avisos", "guardar-como", "atras"]
+            .map { "'\($0)'" }.joined(separator: ", ")
+        configuracion.userContentController.addUserScript(WKUserScript(
+            source: "window.radarVentana = { version: '\(versionDelBundle())', puede: [\(capacidades)] };",
+            injectionTime: .atDocumentStart, forMainFrameOnly: true))
+
+        // Sin esto, el PDF sale sin las barras de los gráficos: son fondos de color, y al
+        // imprimir WebKit los quita para ahorrar tinta.
+        if #available(macOS 13.3, *) {
+            configuracion.preferences.shouldPrintBackgrounds = true
+        }
 
         web = WKWebView(frame: ventana.contentView!.bounds, configuration: configuracion)
         web.autoresizingMask = [.width, .height]
@@ -408,12 +549,22 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         aviso.textColor = .secondaryLabelColor
         aviso.translatesAutoresizingMaskIntoConstraints = false
 
+        let arrastre = ZonaArrastre()
+        arrastre.translatesAutoresizingMaskIntoConstraints = false
+
         let contenedor = NSView(frame: ventana.contentView!.bounds)
         contenedor.addSubview(web)
         contenedor.addSubview(aviso)
+        // La última, para quedar por encima de la web.
+        contenedor.addSubview(arrastre)
         NSLayoutConstraint.activate([
             aviso.centerXAnchor.constraint(equalTo: contenedor.centerXAnchor),
             aviso.centerYAnchor.constraint(equalTo: contenedor.centerYAnchor),
+            arrastre.topAnchor.constraint(equalTo: contenedor.topAnchor),
+            arrastre.leadingAnchor.constraint(equalTo: contenedor.leadingAnchor),
+            arrastre.trailingAnchor.constraint(equalTo: contenedor.trailingAnchor),
+            // La misma altura que `--franja` en `styles.css`: si cambia una, la otra.
+            arrastre.heightAnchor.constraint(equalToConstant: 52),
         ])
         ventana.contentView = contenedor
 
@@ -429,7 +580,7 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
 
         let alerta = NSAlert()
         alerta.alertStyle = .critical
-        alerta.messageText = "Der Radar konnte nicht geöffnet werden"
+        alerta.messageText = "Ausschreibungsradar konnte nicht geöffnet werden"
         alerta.informativeText = error.localizedDescription
         alerta.addButton(withTitle: "Schließen")
         alerta.beginSheetModal(for: ventana) { _ in NSApp.terminate(nil) }
@@ -458,8 +609,6 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         app.addItem(withTitle: "Jetzt nach Neuem suchen",
                     action: #selector(buscarAhora), keyEquivalent: "r")
             .keyEquivalentModifierMask = [.command, .shift]
-        app.addItem(withTitle: "Nach neuer Version suchen …",
-                    action: #selector(comprobarVersionManual), keyEquivalent: "")
         app.addItem(.separator())
         app.addItem(withTitle: "\(nombre) ausblenden",
                     action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -487,13 +636,14 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
 
         let mVer = NSMenuItem()
         let ver = NSMenu(title: "Darstellung")
+        ver.addItem(withTitle: "Zurück", action: #selector(atras), keyEquivalent: "[")
         ver.addItem(withTitle: "Neu laden", action: #selector(recargar), keyEquivalent: "r")
         ver.addItem(.separator())
         ver.addItem(withTitle: "Schrift vergrößern", action: #selector(masTexto), keyEquivalent: "+")
         ver.addItem(withTitle: "Schrift verkleinern", action: #selector(menosTexto), keyEquivalent: "-")
         ver.addItem(withTitle: "Originalgröße", action: #selector(textoNormal), keyEquivalent: "0")
         ver.addItem(.separator())
-        ver.addItem(withTitle: "Vollbild",
+        ver.addItem(withTitle: "Vollbildmodus",
                     action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
             .keyEquivalentModifierMask = [.command, .control]
         mVer.submenu = ver
@@ -503,7 +653,7 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         let ventanaMenu = NSMenu(title: "Fenster")
         ventanaMenu.addItem(withTitle: "Im Dock ablegen",
                             action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        ventanaMenu.addItem(withTitle: "Zoom",
+        ventanaMenu.addItem(withTitle: "Zoomen",
                             action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         ventanaMenu.addItem(.separator())
         ventanaMenu.addItem(withTitle: "Schließen",
@@ -514,7 +664,7 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
 
         let mAyuda = NSMenuItem()
         let ayuda = NSMenu(title: "Hilfe")
-        ayuda.addItem(withTitle: "README im Browser öffnen",
+        ayuda.addItem(withTitle: "README öffnen",
                       action: #selector(abrirReadme), keyEquivalent: "")
         ayuda.addItem(withTitle: "Programmordner anzeigen",
                       action: #selector(mostrarCarpeta), keyEquivalent: "")
@@ -543,6 +693,11 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
     }
 
     @objc private func recargar() { web.reload() }
+    /// La pantalla anterior, como «‹» en la cabecera de la página: el historial lo lleva
+    /// la web (`volverAtras` en `web/js/panel.js`).
+    @objc private func atras() {
+        web.evaluateJavaScript("window.volverAtras && window.volverAtras()")
+    }
     @objc private func masTexto() { web.pageZoom = min(web.pageZoom + 0.1, 2.5) }
     @objc private func menosTexto() { web.pageZoom = max(web.pageZoom - 0.1, 0.6) }
     @objc private func textoNormal() { web.pageZoom = 1 }
@@ -556,6 +711,7 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         web.evaluateJavaScript("document.getElementById('buscar-ahora')?.click()")
     }
 
+    /// El README, que en este repositorio es uno solo y está en alemán, como la app.
     @objc private func abrirReadme() {
         guard let raiz = Ajustes.raizProyecto() else { return }
         NSWorkspace.shared.open(raiz.appendingPathComponent("README.md"))
@@ -566,64 +722,129 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: raiz.path)
     }
 
-    // MARK: El bundle se queda atrás
+    // MARK: Versiones
+    //
+    // La instalación en sí la hacen Python y la pantalla de arranque de la web, sin
+    // preguntar: al abrir, si hay versión nueva, se instala. Aquí solo queda lo que no
+    // puede hacer nadie más que la ventana, que es cerrarse y volver a abrirse —ya con
+    // el .app rehecho o cambiado por el nuevo—. No hay menú ni diálogo de «Actualizar»:
+    // una actualización que se puede dejar para luego se deja para siempre.
 
-    /// ¿El código Python es más nuevo que esta ventana?
+    /// Marca con la que se vuelve a abrir la app tras rehacerse o cambiarse. Evita un
+    /// bucle si, por lo que sea, el .app rehecho sigue sin cuadrar con el código.
+    static let marcaRelanzada = "--relanzada"
+
+    /// ¿Esta ventana se puede rehacer desde el código que está usando?
     ///
-    /// Es el último eslabón del mecanismo de actualización. El actualizador sustituye
-    /// `radar/`, `web/` y `macos/` —incluido el binario prefabricado— pero NO el
-    /// «.app», porque un bundle no puede reemplazarse a sí mismo mientras corre. Así
-    /// que la app lo nota al abrirse y se ofrece a rehacerse.
+    /// Solo en una copia de trabajo, y solo si el .app que corre es el que monta
+    /// `construir_app.py` —el de la raíz del proyecto—: rehacer otro no cambiaría este.
+    /// En la app empaquetada no hace falta nunca: su versión y la de su código son la
+    /// misma por construcción, y la que se actualiza es la app entera.
+    private func sePuedeRehacer() -> Bool {
+        guard let raiz = Ajustes.raizProyecto(),
+              raiz.standardizedFileURL != Bundle.main.resourceURL?.standardizedFileURL,
+              FileManager.default.fileExists(
+                atPath: raiz.appendingPathComponent("herramientas/construir_app.py").path)
+        else { return false }
+        let esperado = raiz.appendingPathComponent("Ausschreibungsradar.app")
+        return esperado.standardizedFileURL.path == Bundle.main.bundleURL.standardizedFileURL.path
+    }
+
+    /// Si el código es más nuevo que esta ventana, se rehace y se vuelve a abrir sola.
     ///
-    /// Sin esto, tras actualizar quedaría una ventana que dice 1.3.0 en «Acerca de»
-    /// sobre un código 1.4.0. Funcionaría —el shell no depende de la versión de Python—
-    /// pero la versión que enseña sería mentira, y el día que haya que diagnosticar algo
-    /// es exactamente el dato del que se tira.
+    /// Pasa cuando la versión nueva se instaló con la ventana vieja —por la terminal,
+    /// con `radar.py actualizar`, o con una ventana de antes de que esto existiera—.
+    /// Antes se ofrecía con un «Rehacer ahora / Más tarde»; ahora no se pregunta. Si
+    /// rehacerla falla, se sigue con la vieja, que funciona igual: el shell no depende
+    /// de la versión de Python, solo la dice mal en «Acerca de».
     ///
-    /// Devuelve `true` si ha puesto un diálogo, para no apilarle encima el de GitHub.
-    private func avisarSiElBundleSeQuedoAtras() -> Bool {
+    /// Devuelve `true` si se está rehaciendo; entonces no hay que arrancar nada más.
+    private func ponerAlDiaLaVentana() -> Bool {
         let delBundle = versionDelBundle()
         guard let delProyecto = versionDelProyecto() else {
-            traza("die Version aus radar/__init__.py ist nicht lesbar")
+            traza("die Version in radar/__init__.py ist nicht lesbar")
             return false
         }
         traza("Version: Bundle \(delBundle) · Projekt \(delProyecto)")
-        guard delProyecto != delBundle else { return false }
-        traza("das Bundle ist veraltet; Neubau wird angeboten")
+        guard delProyecto != delBundle,
+              !CommandLine.arguments.contains(Delegado.marcaRelanzada)
+        else { return false }
+        if !sePuedeRehacer() {
+            return ponerAlDiaFueraDelRepositorio(version: delProyecto)
+        }
 
-        let alerta = NSAlert()
-        alerta.messageText = "El programa se ha actualizado a la \(delProyecto)"
-        alerta.informativeText = """
-        Esta ventana es la de la versión \(delBundle). Todo funciona, pero \
-        conviene rehacerla para que coincida.
-
-        Tarda unos segundos y no toca ni la base de datos ni tus términos de búsqueda.
-        """
-        alerta.addButton(withTitle: "Rehacer ahora")
-        alerta.addButton(withTitle: "Später")
-        alerta.beginSheetModal(for: ventana) { [weak self] respuesta in
-            guard respuesta == .alertFirstButtonReturn else { return }
-            self?.reconstruirApp()
+        traza("das Bundle ist veraltet; es wird neu gebaut")
+        aviso.isHidden = false
+        aviso.stringValue = "Fenster wird auf Version \(delProyecto) aktualisiert …"
+        rehacerApp { [weak self] ok, texto in
+            guard let self else { return }
+            if ok {
+                self.relanzar()
+            } else {
+                traza("Neubau fehlgeschlagen: \(texto.suffix(400))")
+                self.arrancarServidor()
+            }
         }
         return true
     }
 
-    private func reconstruirApp() {
-        guard let raiz = Ajustes.raizProyecto(), let python = Python.localizar() else { return }
-        // `herramientas/` no va dentro del bundle —no hace falta ahí— así que esto solo
-        // tiene sentido en una copia de trabajo. En la empaquetada no se llega nunca,
-        // porque la versión del bundle y la del código son la misma por construcción.
-        guard FileManager.default.fileExists(
-                atPath: raiz.appendingPathComponent("herramientas/construir_app.py").path) else {
-            simpleAlerta("Diese Kopie kann sich nicht selbst neu bauen",
-                         "Lade die neue Version der Anwendung und zieh sie über "
-                         + "die alte.")
+    /// La copia que está fuera del repositorio pero usa su código (la de Aplicaciones, ver
+    /// `Ajustes.raizProyecto`) también se pone al día: se rehace la del repositorio y se
+    /// pone en el sitio de esta. Hasta la 2.4.1 no se hacía, y la ventana se quedaba en la
+    /// versión con la que se copió mientras el código avanzaba: en la 2.4.0, «Exportar
+    /// PDF» no hacía nada porque la ventana de la 2.3.3 no sabía qué era.
+    ///
+    /// Si la carpeta de esta copia no deja escribir, no se intenta (se sigue con la
+    /// vieja, que funciona salvo en lo nuevo). Y si el cambio falla, se apunta la versión
+    /// para no rehacerla en cada arranque.
+    private static let claveFalloPonerAlDia = "ponerAlDiaFallida"
+
+    private func ponerAlDiaFueraDelRepositorio(version: String) -> Bool {
+        let fm = FileManager.default
+        guard let raiz = Ajustes.raizProyecto(),
+              raiz.standardizedFileURL != Bundle.main.resourceURL?.standardizedFileURL,
+              fm.fileExists(atPath: raiz.appendingPathComponent("herramientas/construir_app.py").path),
+              fm.isWritableFile(atPath: Bundle.main.bundleURL.deletingLastPathComponent().path),
+              UserDefaults.standard.string(forKey: Delegado.claveFalloPonerAlDia) != version
+        else { return false }
+
+        traza("Kopie außerhalb des Repositorys und veraltet; baue die im Repository neu und tausche sie aus")
+        aviso.isHidden = false
+        aviso.stringValue = "Fenster wird auf Version \(version) aktualisiert …"
+        rehacerApp { [weak self] ok, texto in
+            guard let self else { return }
+            let hecha = raiz.appendingPathComponent("Ausschreibungsradar.app")
+            let temporal = fm.temporaryDirectory
+                .appendingPathComponent("radar-ventana-\(ProcessInfo.processInfo.processIdentifier)")
+            let copia = temporal.appendingPathComponent("Ausschreibungsradar.app")
+            do {
+                guard ok else { throw NSError(domain: "radar", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: String(texto.suffix(400))]) }
+                try? fm.removeItem(at: temporal)
+                try fm.createDirectory(at: temporal, withIntermediateDirectories: true)
+                // Una copia y no la del repositorio: el cambio la mueve a su sitio, y la del
+                // repositorio tiene que quedarse donde está.
+                try fm.copyItem(at: hecha, to: copia)
+            } catch {
+                traza("Aktualisierung fehlgeschlagen: \(error.localizedDescription)")
+                UserDefaults.standard.set(version, forKey: Delegado.claveFalloPonerAlDia)
+                self.arrancarServidor()
+                return
+            }
+            UserDefaults.standard.removeObject(forKey: Delegado.claveFalloPonerAlDia)
+            self.relanzar(sustituyendoPor: copia, version: version,
+                          fallo: temporal.appendingPathComponent("fallo.txt"))
+        }
+        return true
+    }
+
+    /// `construir_app.py --forzar` en segundo plano. Vuelve en el hilo principal.
+    private func rehacerApp(listo: @escaping (Bool, String) -> Void) {
+        guard let raiz = Ajustes.raizProyecto(), let python = Python.localizar() else {
+            listo(false, "Projekt oder Python nicht gefunden")
             return
         }
-        aviso.isHidden = false
-        aviso.stringValue = "Fenster wird neu gebaut …"
-
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        DispatchQueue.global(qos: .userInitiated).async {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: python)
             p.arguments = ["herramientas/construir_app.py", "--forzar"]
@@ -643,153 +864,339 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
             } catch {
                 texto = error.localizedDescription
             }
-
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.aviso.isHidden = true
-                let alerta = NSAlert()
-                if ok {
-                    alerta.messageText = "Fenster neu gebaut"
-                    alerta.informativeText = "Schließe die Anwendung und öffne sie erneut, "
-                        + "um die neue Version zu benutzen."
-                    alerta.addButton(withTitle: "Jetzt beenden")
-                    alerta.addButton(withTitle: "Später beenden")
-                    alerta.beginSheetModal(for: self.ventana) { r in
-                        if r == .alertFirstButtonReturn { NSApp.terminate(nil) }
-                    }
-                } else {
-                    alerta.messageText = "Das Fenster konnte nicht neu gebaut werden"
-                    alerta.informativeText = texto.isEmpty
-                        ? "Prueba a mano: python3 herramientas/construir_app.py --forzar"
-                        : String(texto.suffix(1200))
-                    alerta.addButton(withTitle: "Schließen")
-                    alerta.beginSheetModal(for: self.ventana, completionHandler: nil)
-                }
-            }
+            DispatchQueue.main.async { listo(ok, texto) }
         }
     }
 
-    // MARK: Versión nueva
-
-    @objc private func comprobarVersionManual() { comprobarVersion(silencioso: false) }
-
-    /// Pregunta a `/api/actualizacion`, que es el mismo sitio al que pregunta la web.
+    /// Cierra la app y la vuelve a abrir, cambiándola antes por `nueva` si se da.
     ///
-    /// El texto lo redacta Python y aquí no se reinterpreta: es quien sabe qué ha
-    /// pasado de verdad y qué se ha tocado. La misma regla que ya sigue el aviso de la
-    /// interfaz.
-    private func comprobarVersion(silencioso: Bool = true) {
-        var peticion = URLRequest(url: Ajustes.base.appendingPathComponent("api/actualizacion"))
-        peticion.timeoutInterval = 20
-        URLSession.shared.dataTask(with: peticion) { [weak self] datos, _, _ in
-            guard let datos,
-                  let json = try? JSONSerialization.jsonObject(with: datos) as? [String: Any]
-            else {
-                if !silencioso {
-                    DispatchQueue.main.async {
-                        self?.simpleAlerta("Konnte nicht nachfragen",
-                                           "Keine Antwort bei der Suche nach einer neuen Version.")
-                    }
-                }
-                return
-            }
-            let hayNueva = json["hay_nueva"] as? Bool ?? false
-            let nueva = json["version_nueva"] as? String ?? "?"
-            let actual = json["version_actual"] as? String ?? "?"
-            let fallo = json["error"] as? String
+    /// Lo hace un script aparte porque un programa no puede sustituirse ni abrirse a sí
+    /// mismo mientras corre: espera a que esta app y su servidor hayan terminado, mueve
+    /// el bundle viejo a un lado, pone el nuevo en su sitio y lo abre. Si el cambio
+    /// falla —una app en /Applications sin ser administrador—, devuelve la vieja a su
+    /// sitio, deja escrito el motivo en `fallo` para que Python no lo reintente en
+    /// bucle, y abre la vieja.
+    private func relanzar(sustituyendoPor nueva: URL? = nil, version: String = "",
+                          fallo: URL? = nil) {
+        let script = """
+        APP_PID="$1"; SERVIDOR_PID="$2"; DESTINO="$3"; NUEVA="$4"; FALLO="$5"; VERSION="$6"
+        while kill -0 "$APP_PID" 2>/dev/null; do sleep 0.2; done
+        n=0
+        while [ "$SERVIDOR_PID" != 0 ] && kill -0 "$SERVIDOR_PID" 2>/dev/null && [ $n -lt 50 ]; do
+          sleep 0.2; n=$((n+1))
+        done
+        if [ -n "$NUEVA" ]; then
+          APARTE="$(dirname "$NUEVA")/anterior-$$.app"
+          if ERR=$(mv "$DESTINO" "$APARTE" 2>&1); then
+            if ERR=$(mv "$NUEVA" "$DESTINO" 2>&1); then
+              rm -rf "$APARTE"
+              rm -f "$FALLO"
+              xattr -dr com.apple.quarantine "$DESTINO" 2>/dev/null
+            else
+              mv "$APARTE" "$DESTINO"
+              printf '%s\\n%s\\n' "$VERSION" "$ERR" > "$FALLO"
+            fi
+          else
+            printf '%s\\n%s\\n' "$VERSION" "$ERR" > "$FALLO"
+          fi
+        fi
+        exec /usr/bin/open "$DESTINO" --args \(Delegado.marcaRelanzada)
+        """
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", script, "radar-relanzar",
+                       String(ProcessInfo.processInfo.processIdentifier),
+                       String(servidor.pidPropio),
+                       Bundle.main.bundleURL.path,
+                       nueva?.path ?? "",
+                       fallo?.path ?? "/dev/null",
+                       version]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do {
+            try p.run()
+        } catch {
+            simpleAlerta("Die App konnte nicht neu gestartet werden",
+                         "Beende sie und öffne sie von Hand wieder. \(error.localizedDescription)")
+            return
+        }
+        traza("Neustart (Skript-PID \(p.processIdentifier))")
+        NSApp.terminate(nil)
+    }
 
+    // MARK: Avisos
+    //
+    // El servidor busca solo cada pocas horas (`radar/automatica.py`) y apunta qué ha
+    // traído cada búsqueda. Esto pregunta cada minuto si hay algo de lo que no se haya
+    // avisado todavía y, si lo hay, pone el aviso de macOS con sonido —«3 licitaciones
+    // nuevas», el reparto por perfil y los primeros títulos—. El texto lo escribe Python:
+    // aquí solo se enseña.
+    //
+    // Con la aplicación delante no sale el aviso, solo el sonido: la propia bandeja ya
+    // enseña «Búsqueda terminada: N nuevas», y un globo encima de la ventana que lo
+    // está diciendo sobra.
+    //
+    // La app va firmada ad hoc, y macOS puede negarle los avisos. Entonces queda lo que
+    // no necesita permiso: el sonido y el rebote del icono en el Dock, además del número.
+
+    private func empezarAvisos() {
+        guard relojAvisos == nil else { return }
+        // `UNUserNotificationCenter` aborta si el binario no está dentro de un bundle con
+        // identificador, que es lo que pasa al ejecutarlo suelto para depurar.
+        if Bundle.main.bundleIdentifier != nil {
+            UNUserNotificationCenter.current().delegate = self
+        }
+        actividad = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep],
+            reason: "Hinweise auf neue Ausschreibungen aus dem automatischen Abruf")
+        let reloj = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+            self?.mirarAvisos()
+        }
+        reloj.tolerance = 10
+        RunLoop.main.add(reloj, forMode: .common)
+        relojAvisos = reloj
+    }
+
+    private func mirarAvisos() {
+        let url = Ajustes.base.appendingPathComponent("api/avisos")
+        URLSession.shared.dataTask(with: url) { [weak self] datos, _, _ in
+            guard let datos,
+                  let json = try? JSONSerialization.jsonObject(with: datos) as? [String: Any],
+                  let hasta = (json["hasta"] as? NSNumber)?.intValue
+            else { return }
             DispatchQueue.main.async {
                 guard let self else { return }
-                if hayNueva {
-                    self.ofrecerActualizar(nueva: nueva, actual: actual)
-                } else if !silencioso {
-                    self.simpleAlerta("Es gibt nichts Neueres",
-                                      fallo ?? "Du hast bereits die neueste Version (\(actual)).")
+                let total = (json["total"] as? NSNumber)?.intValue ?? 0
+                let avisar = json["avisos"] as? Bool ?? true
+                if total > 0 && avisar {
+                    self.avisar(titulo: json["titulo"] as? String ?? "Neue Ausschreibungen",
+                                cuerpo: json["cuerpo"] as? String ?? "",
+                                sonido: json["sonido"] as? Bool ?? true,
+                                id: hasta)
                 }
+                self.marcarAvisado(hasta: hasta)
             }
         }.resume()
     }
 
-    private func ofrecerActualizar(nueva: String, actual: String) {
-        let alerta = NSAlert()
-        alerta.messageText = "Es gibt eine neue Version (\(nueva))"
-        alerta.informativeText = """
-        Tienes la \(actual). Se sustituye el programa y se deja lo anterior al lado \
-        para poder volver atrás.
-
-        Tu base de datos, tu triaje y tus términos de búsqueda no se tocan.
-        """
-        alerta.addButton(withTitle: "Actualizar ahora")
-        alerta.addButton(withTitle: "Später")
-        alerta.beginSheetModal(for: ventana) { [weak self] respuesta in
-            guard respuesta == .alertFirstButtonReturn else { return }
-            self?.aplicarActualizacion()
-        }
-    }
-
-    private func aplicarActualizacion() {
-        aviso.isHidden = false
-        aviso.stringValue = "Wird geladen und ersetzt …"
-
-        var peticion = URLRequest(url: Ajustes.base.appendingPathComponent("api/actualizacion"))
+    private func marcarAvisado(hasta: Int) {
+        var peticion = URLRequest(url: Ajustes.base.appendingPathComponent("api/avisos/entregados"))
         peticion.httpMethod = "POST"
         peticion.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        peticion.httpBody = Data("{}".utf8)
-        // Descargar el zip y sustituir puede tardar minutos con una línea lenta.
-        peticion.timeoutInterval = 900
+        peticion.httpBody = try? JSONSerialization.data(withJSONObject: ["hasta": hasta])
+        URLSession.shared.dataTask(with: peticion).resume()
+    }
 
-        URLSession.shared.dataTask(with: peticion) { [weak self] datos, _, _ in
-            let json = datos.flatMap {
-                try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
-            } ?? nil
-            let mensaje = (json?["mensaje"] as? String)
-                ?? "Konnte nicht abgeschlossen werden; das Programm bleibt unverändert."
-            let ok = (json?["ok"] as? Bool ?? false) && !(json?["sin_cambios"] as? Bool ?? false)
-            // La copia empaquetada no se sustituye a sí misma: lleva el programa dentro.
-            // Python lo dice y da la URL; aquí solo se abre.
-            let hayQueDescargar = json?["hay_que_descargar"] as? Bool ?? false
-            let urlDescarga = (json?["url"] as? String).flatMap(URL.init(string:))
-
+    private func avisar(titulo: String, cuerpo: String, sonido: Bool, id: Int) {
+        if NSApp.isActive && ventana.isVisible && !ventana.isMiniaturized {
+            if sonido { NSSound(named: "Glass")?.play() }
+            return
+        }
+        guard Bundle.main.bundleIdentifier != nil else {
+            avisoSinPermiso(sonido: sonido)
+            return
+        }
+        let centro = UNUserNotificationCenter.current()
+        // La primera vez macOS pregunta; las siguientes contesta en el acto con lo que
+        // se eligió (y con lo que se haya cambiado después en Ajustes del Sistema).
+        centro.requestAuthorization(options: [.alert, .sound, .badge]) { concedido, error in
             DispatchQueue.main.async {
-                guard let self else { return }
-                self.aviso.isHidden = true
-
-                if hayQueDescargar {
-                    let a = NSAlert()
-                    a.messageText = "Es gibt eine neue Version"
-                    a.informativeText = mensaje
-                    if urlDescarga != nil {
-                        a.addButton(withTitle: "Descargar")
-                        a.addButton(withTitle: "Später")
-                    } else {
-                        a.addButton(withTitle: "Schließen")
-                    }
-                    a.beginSheetModal(for: self.ventana) { r in
-                        if r == .alertFirstButtonReturn, let u = urlDescarga {
-                            NSWorkspace.shared.open(u)
-                        }
-                    }
+                guard concedido else {
+                    traza("keine Erlaubnis für Mitteilungen: \(error?.localizedDescription ?? "abgelehnt")")
+                    self.avisoSinPermiso(sonido: sonido)
                     return
                 }
-
-                let alerta = NSAlert()
-                alerta.messageText = ok ? "Actualizado" : "Nicht aktualisiert"
-                alerta.informativeText = mensaje
-                if ok {
-                    // Hay que reabrir: el proceso que está corriendo tiene en memoria
-                    // la versión vieja. El .app se reconstruye solo en el arranque
-                    // siguiente si su versión ya no cuadra con radar/__init__.py.
-                    alerta.addButton(withTitle: "Jetzt beenden")
-                    alerta.addButton(withTitle: "Später beenden")
-                    alerta.beginSheetModal(for: self.ventana) { r in
-                        if r == .alertFirstButtonReturn { NSApp.terminate(nil) }
-                    }
-                } else {
-                    alerta.addButton(withTitle: "Schließen")
-                    alerta.beginSheetModal(for: self.ventana, completionHandler: nil)
+                let contenido = UNMutableNotificationContent()
+                contenido.title = titulo
+                contenido.body = cuerpo
+                if sonido { contenido.sound = .default }
+                let peticion = UNNotificationRequest(identifier: "novedades-\(id)",
+                                                     content: contenido, trigger: nil)
+                centro.add(peticion) { error in
+                    guard let error else { return }
+                    traza("Mitteilung konnte nicht angezeigt werden: \(error.localizedDescription)")
+                    DispatchQueue.main.async { self.avisoSinPermiso(sonido: sonido) }
                 }
             }
-        }.resume()
+        }
+    }
+
+    private func avisoSinPermiso(sonido: Bool) {
+        if sonido { NSSound(named: "Glass")?.play() }
+        NSApp.requestUserAttention(.informationalRequest)
+    }
+
+    /// Con la aplicación delante, el aviso que llegue igualmente (de otra búsqueda que
+    /// acaba de terminar, por ejemplo) se enseña: si ha llegado aquí es que se decidió
+    /// ponerlo.
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler:
+                                    @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
+    }
+
+    /// Pulsar el aviso abre la ventana en la Bandeja con solo lo nuevo.
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        DispatchQueue.main.async {
+            self.mostrarVentana()
+            self.web.evaluateJavaScript("window.verNovedades && window.verNovedades()")
+            completionHandler()
+        }
+    }
+
+    // MARK: PDF
+    //
+    // «Exportar PDF» en la Analítica y en las fichas de organismo y de competidor. Lo que
+    // se imprime es la propia página, con la hoja de impresión de `styles.css` (sin barra
+    // lateral ni botones, en claro aunque el Mac esté en oscuro, partida en páginas A4).
+
+    private func exportarPDF(nombre: String) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = nombre
+        panel.allowedContentTypes = [.pdf]
+        panel.directoryURL = Ajustes.carpetaExportar()
+        panel.canCreateDirectories = true
+        panel.beginSheetModal(for: ventana) { [weak self] respuesta in
+            guard let self, respuesta == .OK, let destino = panel.url else { return }
+            Ajustes.recordarCarpeta(de: destino)
+            // El panel ya ha preguntado si sustituirlo; la impresión no sobrescribe.
+            try? FileManager.default.removeItem(at: destino)
+            // Fuera de este bloque: la hoja del panel tiene que haberse ido antes de que
+            // empiece la de la impresión.
+            DispatchQueue.main.async { self.imprimir(en: destino) }
+        }
+    }
+
+    private func imprimir(en destino: URL) {
+        let info = NSPrintInfo(dictionary: [.jobSavingURL: destino])
+        info.jobDisposition = .save
+        info.paperSize = NSSize(width: 595.28, height: 841.89)  // A4, en puntos
+        info.topMargin = 34
+        info.bottomMargin = 34
+        info.leftMargin = 34
+        info.rightMargin = 34
+        info.horizontalPagination = .fit
+        info.verticalPagination = .automatic
+        info.isHorizontallyCentered = false
+        info.isVerticallyCentered = false
+        let operacion = web.printOperation(with: info)
+        operacion.showsPrintPanel = false
+        operacion.showsProgressPanel = true
+        operacion.jobTitle = destino.deletingPathExtension().lastPathComponent
+        // Las dos cosas que evitan un PDF en blanco: la vista de impresión de WKWebView
+        // nace con tamaño cero, y `run()` no le da tiempo a pintar; `runModal` sí.
+        operacion.view?.frame = web.bounds
+        operacion.runModal(for: ventana, delegate: self,
+                           didRun: #selector(impresionTerminada(_:success:contextInfo:)),
+                           contextInfo: nil)
+    }
+
+    @objc private func impresionTerminada(_ operacion: NSPrintOperation, success: Bool,
+                                          contextInfo: UnsafeMutableRawPointer?) {
+        let destino = operacion.printInfo.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL]
+            as? URL
+        guard success, let destino, FileManager.default.fileExists(atPath: destino.path) else {
+            simpleAlerta("Das PDF konnte nicht gespeichert werden",
+                         "Der Vorgang wurde nicht abgeschlossen. Versuch es noch einmal.")
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([destino])
+    }
+
+    // MARK: Mensajes de la web
+
+    func userContentController(_ controlador: WKUserContentController,
+                               didReceive mensaje: WKScriptMessage) {
+        // Solo la bandeja propia puede pedir esto. Cualquier otra página ya se abre en
+        // el navegador (ver la navegación), pero el puente no se fía de eso.
+        guard mensaje.frameInfo.request.url?.host == Ajustes.host,
+              let datos = mensaje.body as? [String: Any],
+              let accion = datos["accion"] as? String
+        else { return }
+        let version = datos["version"] as? String ?? ""
+        traza("die Oberfläche verlangt „\(accion)“ (\(version))")
+
+        switch accion {
+        case "reiniciar":
+            reiniciarTrasActualizar(version: version)
+        case "instalar-app":
+            instalarAppNueva(ruta: datos["ruta"] as? String ?? "", version: version)
+        case "pdf":
+            exportarPDF(nombre: datos["nombre"] as? String ?? "Ausschreibungsradar.pdf")
+        case "insignia":
+            // El número del icono en el Dock: lo nuevo desde la última visita. Cero lo
+            // quita. Solo existe mientras la aplicación está abierta: macOS no deja
+            // ponérselo a una aplicación cerrada.
+            let numero = (datos["numero"] as? NSNumber)?.intValue ?? 0
+            NSApp.dockTile.badgeLabel = numero > 0 ? String(numero) : nil
+        default:
+            break
+        }
+    }
+
+    /// Copia de trabajo recién actualizada: rehacer la ventana y volver a abrirla.
+    ///
+    /// Si el servidor no es nuestro —un `start.command` que ya estaba corriendo— se le
+    /// pide antes que se reinicie él, porque al cerrarse esta ventana no se para y
+    /// seguiría con el código viejo en memoria. Y si la ventana no se puede rehacer, el
+    /// camino de reserva es el del navegador: reiniciar el servidor y recargar la página.
+    private func reiniciarTrasActualizar(version: String) {
+        let deReserva = { [weak self] in
+            _ = self?.web.evaluateJavaScript("window.reiniciarServidorYRecargar()")
+        }
+        guard sePuedeRehacer() else { deReserva(); return }
+
+        if servidor.ajeno {
+            var peticion = URLRequest(url: Ajustes.base.appendingPathComponent("api/reiniciar"))
+            peticion.httpMethod = "POST"
+            peticion.timeoutInterval = 5
+            URLSession.shared.dataTask(with: peticion).resume()
+        }
+        rehacerApp { [weak self] ok, texto in
+            if ok {
+                self?.relanzar()
+            } else {
+                traza("Neubau fehlgeschlagen: \(texto.suffix(400))")
+                deReserva()
+            }
+        }
+    }
+
+    /// App empaquetada: cambiarla por la que ha dejado preparada Python.
+    ///
+    /// La ruta viene de la web, así que se comprueba antes de mover nada: que sea un
+    /// .app, que sea ESTA aplicación —mismo identificador— y que esté en la carpeta de
+    /// datos, que es donde la deja `actualizacion._preparar_app()`.
+    private func instalarAppNueva(ruta: String, version: String) {
+        // Con los enlaces resueltos en los dos lados: macOS quita o pone «/private»
+        // delante de /tmp y /var según a quién se le pregunte, y comparar una ruta
+        // resuelta con otra sin resolver rechaza la buena.
+        let resuelta = { (ruta: String) in
+            URL(fileURLWithPath: ruta).resolvingSymlinksInPath().path
+        }
+        let nueva = URL(fileURLWithPath: resuelta(ruta))
+        // Donde deja los datos `radar/rutas.py`: Application Support, o AUSSCHREIBUNGSRADAR_DATEN.
+        let soporte = FileManager.default.urls(for: .applicationSupportDirectory,
+                                               in: .userDomainMask).first?
+            .appendingPathComponent("Ausschreibungsradar").path
+        let permitidas = [soporte, ProcessInfo.processInfo.environment["AUSSCHREIBUNGSRADAR_DATEN"]]
+            .compactMap { $0 }.filter { !$0.isEmpty }.map { resuelta($0) + "/" }
+        let nuestra = Bundle(url: nueva)?.bundleIdentifier == Bundle.main.bundleIdentifier
+        guard nueva.pathExtension == "app", nuestra,
+              permitidas.contains(where: { nueva.path.hasPrefix($0) })
+        else {
+            traza("Installation von \(ruta) abgelehnt")
+            simpleAlerta("Die neue Version wurde nicht installiert",
+                         "Die vorbereitete App liegt nicht am erwarteten Ort (\(ruta)).")
+            return
+        }
+        // …/data/actualizacion/nueva/Ausschreibungsradar.app → …/data/actualizacion/fallo.txt
+        let fallo = nueva.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("fallo.txt")
+        relanzar(sustituyendoPor: nueva, version: version, fallo: fallo)
     }
 
     private func simpleAlerta(_ titulo: String, _ texto: String) {
@@ -805,7 +1212,7 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
     /// Todo lo que no sea el propio radar se abre en el navegador de verdad.
     ///
     /// Las fichas llevan enlaces a la plataforma oficial y a los pliegos. Sin esto se
-    /// navegaría a contrataciondelestado.es DENTRO de la ventana, y como aquí no hay
+    /// navegaría a oeffentlichevergabe.de DENTRO de la ventana, y como aquí no hay
     /// barra de direcciones ni botón de atrás, la única salida sería cerrar la app.
     func webView(_ webView: WKWebView,
                  decidePolicyFor navigationAction: WKNavigationAction,
@@ -822,16 +1229,16 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        traza("bandeja cargada (\(webView.url?.absoluteString ?? "?"))")
+        traza("Oberfläche geladen (\(webView.url?.absoluteString ?? "?"))")
     }
 
     /// Si la página no carga hay que decirlo: un WKWebView que falla se queda en blanco
     /// y, sin barra de direcciones, no hay nada en pantalla que sugiera qué ha pasado.
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
                  withError error: Error) {
-        traza("fallo al cargar: \(error.localizedDescription)")
+        traza("Fehler beim Laden: \(error.localizedDescription)")
         aviso.isHidden = false
-        aviso.stringValue = "No se ha podido cargar la bandeja: \(error.localizedDescription)"
+        aviso.stringValue = "Die Oberfläche konnte nicht geladen werden: \(error.localizedDescription)"
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
@@ -848,49 +1255,69 @@ final class Delegado: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         return nil
     }
 
-    /// El CSV. `/api/export.csv` se sirve con `Content-Disposition: attachment`, así que
-    /// WebKit lo trata como descarga en lugar de como navegación; sin delegado, pulsar
-    /// «Exportar CSV» no hace absolutamente nada y no hay error que lo explique.
+    /// Las exportaciones (el CSV de la Bandeja y el Excel de Vencimientos) se sirven con
+    /// `Content-Disposition: attachment` y se descargan (ver `decidePolicyFor` abajo); sin
+    /// delegado, pulsar «Exportar» no hace absolutamente nada y no hay error que lo explique.
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse,
                  didBecome download: WKDownload) {
         download.delegate = self
     }
 
+    /// Se descarga lo que el servidor manda como `attachment` y lo que WebKit no sabe
+    /// enseñar. Mirar solo `canShowMIMEType` no bastaba: un CSV es texto, WebKit sabe
+    /// enseñarlo, y «Exportar CSV» pintaba todas las líneas en la ventana —que no tiene
+    /// botón de atrás— en lugar de guardar el fichero.
     func webView(_ webView: WKWebView,
                  decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if let http = navigationResponse.response as? HTTPURLResponse,
+           let disposicion = http.value(forHTTPHeaderField: "Content-Disposition"),
+           disposicion.lowercased().hasPrefix("attachment") {
+            decisionHandler(.download)
+            return
+        }
         decisionHandler(navigationResponse.canShowMIMEType ? .allow : .download)
     }
 
+    /// Pregunta dónde guardarlo, como cualquier app de Mac. Hasta la 2.3 iba directo a
+    /// Descargas sin preguntar. El diálogo se abre en la última carpeta elegida.
     func download(_ download: WKDownload,
                   decideDestinationUsing response: URLResponse,
                   suggestedFilename: String,
                   completionHandler: @escaping (URL?) -> Void) {
-        let descargas = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
-        var destino = descargas.appendingPathComponent(suggestedFilename)
-        // Sin esto, exportar dos veces falla en silencio: WebKit cancela la descarga si
-        // el fichero ya existe en lugar de sobrescribirlo.
-        var n = 2
-        let base = destino.deletingPathExtension().lastPathComponent
-        let ext = destino.pathExtension
-        while FileManager.default.fileExists(atPath: destino.path) {
-            destino = descargas.appendingPathComponent(
-                ext.isEmpty ? "\(base)-\(n)" : "\(base)-\(n).\(ext)")
-            n += 1
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = suggestedFilename
+        panel.directoryURL = Ajustes.carpetaExportar()
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        let ext = (suggestedFilename as NSString).pathExtension
+        if !ext.isEmpty, let tipo = UTType(filenameExtension: ext) {
+            panel.allowedContentTypes = [tipo]
         }
-        completionHandler(destino)
+        panel.beginSheetModal(for: ventana) { respuesta in
+            guard respuesta == .OK, let destino = panel.url else {
+                completionHandler(nil)  // cancela la descarga
+                return
+            }
+            Ajustes.recordarCarpeta(de: destino)
+            // Si ya existía, el panel ha preguntado si sustituirlo y se ha dicho que sí.
+            // WebKit, en cambio, cancela la descarga si el fichero existe.
+            try? FileManager.default.removeItem(at: destino)
+            completionHandler(destino)
+        }
     }
 
     func downloadDidFinish(_ download: WKDownload) {
         guard let url = download.progress.fileURL else { return }
-        // Rebote en el Dock, que es lo que dice «ya está» en una app de Mac.
+        // El Finder con el fichero seleccionado, que es lo que dice «ya está».
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error,
                   resumeData: Data?) {
-        simpleAlerta("Die CSV-Datei konnte nicht gespeichert werden", error.localizedDescription)
+        // Cancelar en el diálogo de guardar también llega aquí, y eso no es un fallo.
+        if (error as NSError).code == NSURLErrorCancelled { return }
+        simpleAlerta("Die Datei konnte nicht gespeichert werden", error.localizedDescription)
     }
 }
 

@@ -8,13 +8,13 @@ descubrir y que conviene no volver a averiguar:
   casi todos dan HTTP 400). Se omite a propósito.
 - No existe parámetro `sort`; el orden se controla acotando `publication-date`.
 - Las fechas en expert search van sin guiones: `publication-date>=20240101`.
-- `notice-title` y `buyer-name` son diccionarios por idioma (`spa`, `eng`, ...) y
+- `notice-title` y `buyer-name` son diccionarios por idioma (`deu`, `eng`, ...) y
   sus valores son listas.
 - Máximo 250 resultados por página y 15.000 por consulta.
 
-TED se solapa bastante con PLACSP para España (lo de encima de umbral europeo sale
-en los dos). Se mantiene porque cubre organismos cuyo registro en PLACSP es pobre
-y porque sirve de red de seguridad si la sindicación de PLACSP se rompe.
+TED se solapa casi del todo con el Bekanntmachungsservice, que es quien le envía lo de
+encima del umbral europeo. Por eso viene desactivado: se mantiene como red de seguridad y
+para comprobar la cobertura (`radar.py ingest --fuente ted`).
 """
 
 from __future__ import annotations
@@ -73,26 +73,26 @@ def _duracion(aviso: dict) -> float | None:
             meses.append(convertido)
     return max(meses) if meses else None
 
-# TED responde en inglés aunque se pidan los textos en español. Se traduce lo que
+# TED responde en inglés aunque se pidan los textos en alemán. Se traduce lo que
 # se muestra en la bandeja para no mezclar idiomas en la misma columna.
 PROCEDIMIENTOS = {
-    "open": "Abierto",
-    "restricted": "Restringido",
-    "neg-w-call": "Negociado con publicidad",
-    "neg-wo-call": "Negociado sin publicidad",
-    "comp-dial": "Diálogo competitivo",
-    "innovation": "Asociación para la innovación",
-    "comp-tend": "Licitación con negociación",
-    "oth-mult": "Otro (varias fases)",
-    "oth-single": "Otro (fase única)",
-    "negotiated": "Negociado",
+    "open": "Offenes Verfahren",
+    "restricted": "Nichtoffenes Verfahren",
+    "neg-w-call": "Verhandlungsverfahren mit Teilnahmewettbewerb",
+    "neg-wo-call": "Verhandlungsverfahren ohne Teilnahmewettbewerb",
+    "comp-dial": "Wettbewerblicher Dialog",
+    "innovation": "Innovationspartnerschaft",
+    "comp-tend": "Wettbewerbliches Vergabeverfahren (Art. 5 Abs. 3 VO 1370/2007)",
+    "oth-mult": "Sonstiges mehrstufiges Verfahren",
+    "oth-single": "Sonstiges einstufiges Verfahren",
+    "negotiated": "Verhandlungsverfahren",
 }
 
 TIPOS_CONTRATO = {
-    "services": "Servicios",
-    "supplies": "Suministros",
-    "works": "Obras",
-    "combined": "Mixto",
+    "services": "Dienstleistungen",
+    "supplies": "Lieferleistungen",
+    "works": "Bauleistungen",
+    "combined": "Gemischt",
 }
 
 
@@ -118,7 +118,7 @@ def _estado(notice_type: str | None) -> str:
     return ESTADO_DESCONOCIDO
 
 
-def _idioma(valor, preferidos=("spa", "eng")) -> str | None:
+def _idioma(valor, preferidos=("deu", "eng")) -> str | None:
     """Extrae texto de los campos multilingües de TED."""
     if valor is None:
         return None
@@ -181,15 +181,15 @@ def parsear_aviso(aviso: dict) -> Licitacion | None:
     if isinstance(enlaces, dict):
         html = enlaces.get("html") or {}
         if isinstance(html, dict):
-            url_detalle = html.get("SPA") or html.get("ENG") or next(iter(html.values()), None)
+            url_detalle = html.get("DEU") or html.get("ENG") or next(iter(html.values()), None)
     if not url_detalle:
-        url_detalle = f"https://ted.europa.eu/es/notice/-/detail/{numero}"
+        url_detalle = f"https://ted.europa.eu/de/notice/-/detail/{numero}"
 
     pdfs = []
     if isinstance(enlaces, dict) and isinstance(enlaces.get("pdf"), dict):
-        pdf_es = enlaces["pdf"].get("SPA") or enlaces["pdf"].get("ENG")
-        if pdf_es:
-            pdfs.append(pdf_es)
+        pdf = enlaces["pdf"].get("DEU") or enlaces["pdf"].get("ENG")
+        if pdf:
+            pdfs.append(pdf)
 
     nuts = None  # TED no expone place-performance en los campos admitidos de v3
 
@@ -257,11 +257,11 @@ class FuenteTED:
             avisos = respuesta.get("notices") or []
             total = respuesta.get("totalNoticeCount", 0)
             if pagina == 1:
-                log.info("TED: %d avisos coinciden", total)
+                log.info("TED: %d passende Bekanntmachungen", total)
                 if total > MAX_RESULTADOS:
                     log.warning(
-                        "TED devuelve %d avisos y el máximo recuperable es %d: "
-                        "acota la ventana de fechas o los términos.",
+                        "TED liefert %d Bekanntmachungen, abrufbar sind höchstens %d: "
+                        "Grenze das Zeitfenster oder die Begriffe ein.",
                         total, MAX_RESULTADOS,
                     )
             if not avisos:
@@ -289,12 +289,15 @@ class FuenteTED:
         yield from self._consultar(desde)
 
     def historico(self, anio: int) -> Iterator[Licitacion]:
-        self._cursor_nuevo = date.today().isoformat()
+        # Solo el año en curso llega hasta hoy. Con uno anterior, dar por puesto el cursor
+        # dejaría sin traer lo publicado entre ese año y la última búsqueda.
+        if anio == date.today().year:
+            self._cursor_nuevo = date.today().isoformat()
         # La consulta acota por año usando el mismo campo de fecha.
         consulta = construir_consulta(
             cpv=self.cpv, terminos=self.terminos, desde=date(anio, 1, 1), pais=self.pais
         ) + f" AND (publication-date<={anio}1231)"
-        log.info("TED histórico %s: %s", anio, consulta)
+        log.info("TED-Historie %s: %s", anio, consulta)
         pagina, traidos = 1, 0
         while True:
             progreso.pagina()

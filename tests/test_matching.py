@@ -4,11 +4,11 @@ si estos dejan de pasar, el filtro se ha roto o se ha vuelto ruidoso.
 Los positivos con nombre propio salen del Bekanntmachungsservice; los negativos, de
 medir el filtro sobre los 22.892 anuncios de un mes entero y mirar qué colaba.
 """
-import json
 import unittest
 
 from radar import matching
-from radar.matching import cargar_perfiles, evaluar, patron, prefijo_cpv
+from radar.matching import (MOTIVO_AMBIGUO, MOTIVO_CONTEXTO, MOTIVO_FUERTE, cargar_perfiles,
+                            encaje_de, evaluar, patron, prefijo_cpv)
 
 # (debe_casar, texto, cpv, importe, fuente, etiqueta)
 CASOS = [
@@ -94,7 +94,8 @@ CASOS = [
 class TestMatching(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.perfiles = cargar_perfiles()
+        # El ejemplo y no `suchprofile.json`: el segundo es de cada uno y no se versiona.
+        cls.perfiles = cargar_perfiles(matching.PERFILES_EJEMPLO)
 
     def test_casos_reales(self):
         """Corre SIEMPRE, también en integración continua.
@@ -108,7 +109,7 @@ class TestMatching(unittest.TestCase):
         for esperado, texto, cpv, importe, fuente, etiqueta in CASOS:
             with self.subTest(caso=etiqueta):
                 aciertos = [
-                    (p.name, evaluar(p, texto, cpv, importe, None, fuente))
+                    (p.nombre, evaluar(p, texto, cpv, importe, None, fuente))
                     for p in self.perfiles
                 ]
                 casa = [(n, r) for n, r in aciertos if r.casa]
@@ -129,7 +130,7 @@ class TestMatching(unittest.TestCase):
             for p in self.perfiles:
                 r = evaluar(p, texto, cpv, importe, None, fuente)
                 if r.casa:
-                    with self.subTest(caso=etiqueta, perfil=p.name):
+                    with self.subTest(caso=etiqueta, perfil=p.nombre):
                         self.assertTrue(r.motivo.strip(), "motivo vacío")
                         self.assertGreater(r.puntuacion, 0)
 
@@ -177,8 +178,7 @@ class TestMatching(unittest.TestCase):
         """`cpv_praefixe` se declara con ceros de relleno y debe acotar la familia.
 
         Con la comparación literal, "72500000" solo casaba consigo mismo y la oficina
-        de ciberseguridad del Ministerio de Cultura (72514300) no recibía puntos del
-        grupo 725 al que pertenece.
+        de ciberseguridad (72514300) no recibía puntos del grupo 725 al que pertenece.
         """
         self.assertEqual(prefijo_cpv("72500000"), "725")
         self.assertEqual(prefijo_cpv("80533100"), "805331")
@@ -196,14 +196,67 @@ class TestMatching(unittest.TestCase):
 
     def test_perfiles_bien_formados(self):
         for p in self.perfiles:
-            with self.subTest(perfil=p.name):
-                self.assertTrue(p.starke_begriffe or p.schwache_begriffe,
+            with self.subTest(perfil=p.nombre):
+                self.assertTrue(p.terminos_fuertes or p.terminos_debiles,
                                 "un perfil sin términos acepta o rechaza todo")
-                if p.schwache_begriffe:
+                if p.terminos_debiles:
                     self.assertTrue(
-                        p.erforderlicher_kontext,
+                        p.contexto_requerido,
                         "los términos ambiguos necesitan contexto o generan ruido",
                     )
+
+
+class TestEncaje(unittest.TestCase):
+    """Cuánto se fía uno de una coincidencia, por dónde está la señal."""
+
+    AMBIGUO = (MOTIVO_AMBIGUO + '"schulung", "sensibilisier" · ' + MOTIVO_CONTEXTO
+               + '"cybersicherheit", "cyber" · relevanter Auftragswert')
+    FUERTE = MOTIVO_FUERTE + '"security awareness" · ' + AMBIGUO
+
+    def test_claro_si_lo_dice_el_titulo(self):
+        self.assertEqual(encaje_de("Security Awareness Training für Beschäftigte", self.FUERTE),
+                         "claro")
+        self.assertEqual(encaje_de("Schulungen zur Cybersicherheit", self.AMBIGUO), "claro")
+
+    def test_posible_si_el_termino_esta_fuera_del_titulo(self):
+        self.assertEqual(encaje_de("Verlängerung von Softwarelizenzen", self.FUERTE), "posible")
+        self.assertEqual(encaje_de("Beratung Cybersicherheit", self.AMBIGUO), "posible")
+
+    def test_dudoso_si_solo_hay_terminos_ambiguos(self):
+        self.assertEqual(encaje_de("Durchführung von Schulungen in der Landwirtschaft",
+                                   self.AMBIGUO), "dudoso")
+
+    def test_solo_cuenta_el_principio_del_titulo(self):
+        largo = "Hausnotrufdienst für ältere Menschen. " + "Umfang. " * 30
+        self.assertEqual(encaje_de(largo + "Schulungen zur Cybersicherheit", self.AMBIGUO),
+                         "dudoso")
+
+    def test_las_cunas_de_radio_no_son_formacion(self):
+        for titulo in (
+            "Mediaschaltung für die Security-Awareness-Kampagne des Landes",
+            "Schaltung von Anzeigen: Security Awareness und Cybersicherheit",
+            "Radiospots zur Sensibilisierung für Cybersicherheit",
+        ):
+            with self.subTest(titulo):
+                self.assertEqual(encaje_de(titulo, self.FUERTE), "dudoso")
+        # Salvo que sea justo lo que se busca.
+        self.assertEqual(encaje_de("Mediaschaltung 2027", MOTIVO_FUERTE + '"mediaschaltung"'),
+                         "claro")
+
+    def test_un_motivo_que_no_se_entiende_no_aparta_nada(self):
+        for motivo in ("m", "", None):
+            self.assertEqual(encaje_de("Agrartourismus", motivo), "claro")
+
+    def test_lee_el_motivo_que_escribe_evaluar(self):
+        """Las frases del motivo se escriben en un sitio y se leen en otro: si alguien
+        cambia una, esto es lo que lo dice."""
+        p = matching.Perfil(nombre="P", terminos_fuertes=["phishing"],
+                            terminos_debiles=["schulung"],
+                            contexto_requerido=["cybersicherheit"]).preparar()
+        texto = "Lieferung von Lizenzen, inkl. Phishing und Schulung zur Cybersicherheit"
+        motivo = evaluar(p, texto, [], None, None).motivo
+        self.assertEqual(encaje_de(texto, motivo), "claro")
+        self.assertEqual(encaje_de("Lieferung von Lizenzen", motivo), "posible")
 
 
 if __name__ == "__main__":

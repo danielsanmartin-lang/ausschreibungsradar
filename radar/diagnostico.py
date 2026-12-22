@@ -15,7 +15,7 @@ Dos reglas que dan forma a este módulo:
 2. **Toda comprobación que no sale «ok» trae remedio.** Un diagnóstico que dice «algo va
    mal» y deja al usuario buscando en el README no vale para nada.
 
-La lógica vive aquí y no en `radar.py` por el mismo motivo que `consultas.py` está
+La lógica vive aquí y no en `radar.py` por el mismo motivo que `consultas` está
 separado de `server.py`: para poder probarla sin montar el andamio. El CLI, además, no se
 puede importar desde los tests, porque `import radar` choca con el paquete `radar/`.
 """
@@ -28,11 +28,15 @@ import plistlib
 import shutil
 import sqlite3
 import sys
+import urllib.error
+import urllib.request
 import zipfile
 from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import busqueda, consultas, db, matching, net, programar, rutas
+from . import busqueda, categorias, consultas, db, matching, net, programar, rutas
+from .sources import oeffentlichevergabe
 
 RAIZ = Path(__file__).resolve().parent.parent
 
@@ -46,9 +50,11 @@ VERSION_MINIMA_PYTHON = (3, 9)
 # Umbrales. Como constantes de módulo para poder redirigirlos en los tests en lugar de
 # fabricar ficheros de 60 MB o llenar el disco.
 GB_MINIMO_LIBRE = 1.0        # por debajo de esto SQLite no puede ni escribir el WAL
-GB_PARA_CARGA_INICIAL = 10.0  # medido aquí: 5,3 GB de ZIP en la caché + 3,3 GB de base
+GB_PARA_CARGA_INICIAL = 10.0  # el histórico entero: los ZIP de la caché más la base
 MB_MAXIMO_LOG = 50           # launchd abre ingest.log en append y nadie lo rota
 CA_MINIMAS = 80              # el bundle completo trae más de 140; con menos está recortado
+MB_PARA_COMPACTAR = 500      # por debajo, lo que se recupera no compensa los minutos
+DIAS_ENTRE_COMPACTACIONES = 90
 
 
 @dataclass
@@ -121,8 +127,8 @@ def version_de_python(version: tuple | None = None) -> Comprobacion:
         return Comprobacion(
             "Python", "error",
             f"du hast {texto}, nötig ist "
-            f"{'.'.join(str(p) for p in VERSION_MINIMA_PYTHON)} o superior",
-            "Actualízalo desde https://www.python.org/downloads/macos",
+            f"{'.'.join(str(p) for p in VERSION_MINIMA_PYTHON)} oder neuer",
+            "Hol dir die aktuelle Version von https://www.python.org/downloads/macos",
             {"version": texto},
         )
     return Comprobacion("Python", "ok", texto, datos={"version": texto,
@@ -133,9 +139,9 @@ def bundle_de_certificados() -> Comprobacion:
     """El fallo más probable de todo el proyecto y el que peor se explica solo.
 
     Son las cuatro comprobaciones que ya hace `tests/test_net.py`: que el fichero está,
-    que trae las raíces de la FNMT y de Izenpe, que no está recortado y que el contexto
-    verifica de verdad. Sin las raíces esperadas, el servicio falla el handshake con un mensaje que
-    no se parece en nada a «faltan certificados».
+    que trae las raíces de ISRG (Let's Encrypt), que no está recortado y que el contexto
+    verifica de verdad. Sin ellas, el Bekanntmachungsservice falla el handshake con un
+    mensaje que no se parece en nada a «faltan certificados».
     """
     try:
         contexto = net.contexto_ssl()
@@ -148,38 +154,38 @@ def bundle_de_certificados() -> Comprobacion:
     if raices < CA_MINIMAS:
         return Comprobacion(
             "Zertifikate", "aviso",
-            f"das Bundle hat nur {raices} Wurzeln: es wirkt beschnitten, und TED oder "
-            "andere Quellen können fehlschlagen, auch wenn der Bekanntmachungsservice geht",
+            f"das Bundle enthält nur {raices} Stammzertifikate: Es wirkt gekürzt, und TED "
+            "kann scheitern, auch wenn der Bekanntmachungsservice funktioniert",
             "python3 herramientas/regenerar_ca_bundle.py",
             {"raices": raices},
         )
     return Comprobacion(
         "Zertifikate", "ok",
-        f"{raices} Wurzeln im Bundle, inklusive der erwarteten ({cargadas} geladen)",
+        f"{raices} Stammzertifikate im Bundle ({cargadas} geladen)",
         datos={"raices": raices, "cargadas": cargadas},
     )
 
 
 def espacio_en_disco(ruta: Path | None = None) -> Comprobacion:
-    """Una carga inicial completa pide unos 9 GB entre la caché y la base."""
+    """Una carga inicial completa pide varios GB entre la caché y la base."""
     uso = shutil.disk_usage(ruta or RAIZ)
     libres_gb = uso.free / 1e9
     datos = {"libres": uso.free, "total": uso.total}
     if libres_gb < GB_MINIMO_LIBRE:
         return Comprobacion(
             "Speicherplatz", "error",
-            f"nur {_gb(uso.free)} frei: damit kann SQLite nicht einmal schreiben",
-            "Schaff Platz; der Archiv-Cache kann ohne Datenverlust gelöscht werden "
-            "mit: python3 radar.py estado --limpiar-cache",
+            f"nur noch {_gb(uso.free)} frei: Damit kann SQLite nicht einmal schreiben",
+            "Schaff Platz. Den Archiv-Cache kannst du ohne Datenverlust löschen: "
+            "python3 radar.py estado --limpiar-cache",
             datos,
         )
     if libres_gb < GB_PARA_CARGA_INICIAL:
         return Comprobacion(
             "Speicherplatz", "aviso",
-            f"{_gb(uso.free)} frei, eine vollständige Erstbefüllung braucht rund "
-            f"{GB_PARA_CARGA_INICIAL:.0f} GB für Cache und Datenbank",
-            "Wenn das Archiv schon da ist, passiert nichts; zum Aufbauen schaff "
-            "vorher Platz",
+            f"{_gb(uso.free)} frei; eine vollständige Erstbefüllung braucht für Cache und "
+            f"Datenbank rund {GB_PARA_CARGA_INICIAL:.0f} GB",
+            "Wenn du die Historie schon hast, ist nichts zu tun. Wenn du sie erst aufbauen "
+            "willst, schaff vorher Platz",
             datos,
         )
     return Comprobacion("Speicherplatz", "ok", f"{_gb(uso.free)} frei", datos=datos)
@@ -191,15 +197,15 @@ def base_de_datos(bd: Path | str | None = None) -> Comprobacion:
     if not bd.exists():
         return Comprobacion(
             "Datenbank", "aviso", f"{bd.name} gibt es noch nicht",
-            "Wird beim ersten Start automatisch angelegt: Doppelklick auf start.command",
+            "Sie wird beim ersten Start automatisch angelegt: Doppelklick auf start.command",
             {"ruta": str(bd)},
         )
     try:
         con = _abrir_solo_lectura(bd)
     except sqlite3.Error as exc:
-        return Comprobacion("Datenbank", "error", f"nicht zu öffnen: {exc}",
-                            "Wenn es sich nicht erholt, lösche den Ordner data/ und starte "
-                            "start.command erneut (der Bearbeitungsstand geht verloren)", {"ruta": str(bd)})
+        return Comprobacion("Datenbank", "error", f"lässt sich nicht öffnen: {exc}",
+                            "Wenn das so bleibt, lösche den Ordner data/ und starte "
+                            "start.command neu (dein Bearbeitungsstatus geht dabei verloren)", {"ruta": str(bd)})
     try:
         with con:
             pagina = con.execute("PRAGMA page_size").fetchone()[0]
@@ -215,8 +221,8 @@ def base_de_datos(bd: Path | str | None = None) -> Comprobacion:
         # legible ("file is not a database") y no hace falta adornarlo.
         return Comprobacion(
             "Datenbank", "error", f"{bd.name} ist nicht lesbar: {exc}",
-            "Lösche data/ausschreibungen.db und starte start.command erneut; das Archiv "
-            "wird aus dem Cache neu aufgebaut, ohne erneut zu laden", {"ruta": str(bd)},
+            "Lösche data/ausschreibungen.db und starte start.command neu. Die Historie wird "
+            "aus dem Cache wieder aufgebaut, ohne neuen Download", {"ruta": str(bd)},
         )
     finally:
         con.close()
@@ -233,7 +239,7 @@ def base_de_datos(bd: Path | str | None = None) -> Comprobacion:
                f"{_miles(coincidencias)} Treffer · {_miles(revisiones)} bearbeitet")
     if not coincidencias:
         return Comprobacion(
-            "Datenbank", "aviso", mensaje + " — der Posteingang ist leer",
+            "Datenbank", "aviso", mensaje + " – der Posteingang ist leer",
             "python3 radar.py ingest --primera-carga", datos,
         )
     return Comprobacion("Datenbank", "ok", mensaje, datos=datos)
@@ -256,14 +262,14 @@ def integridad_de_la_base(bd: Path | str | None = None, *,
     bd = Path(bd) if bd else db.BD_POR_DEFECTO
     if not ejecutar:
         return Comprobacion("Integrität", "omitida",
-                            "nicht geprüft (liest die ganze Datenbank, fast eine Minute)",
+                            "nicht geprüft (liest die ganze Datenbank, dauert fast eine Minute)",
                             "python3 radar.py doctor --integridad")
     if not bd.exists():
-        return Comprobacion("Integrität", "omitida", "keine Datenbank zu prüfen")
+        return Comprobacion("Integrität", "omitida", "keine Datenbank, die sich prüfen ließe")
     try:
         con = _abrir_solo_lectura(bd)
     except sqlite3.Error as exc:
-        return Comprobacion("Integrität", "error", f"nicht zu öffnen: {exc}")
+        return Comprobacion("Integrität", "error", f"lässt sich nicht öffnen: {exc}")
     try:
         with con:
             veredicto = con.execute("PRAGMA quick_check(1)").fetchone()[0]
@@ -271,24 +277,24 @@ def integridad_de_la_base(bd: Path | str | None = None, *,
             indexadas = con.execute("SELECT COUNT(*) FROM licitaciones_fts").fetchone()[0]
     except sqlite3.DatabaseError as exc:
         return Comprobacion("Integrität", "error", f"die Datenbank ist beschädigt: {exc}",
-                            "Lösche data/ausschreibungen.db und baue mit start.command neu auf")
+                            "Lösche data/ausschreibungen.db und baue sie mit start.command neu auf")
     finally:
         con.close()
 
     datos = {"quick_check": veredicto, "licitaciones": fichas, "indexadas": indexadas}
     if veredicto != "ok":
-        return Comprobacion("Integrität", "error", f"quick_check dice: {veredicto}",
-                            "Lösche data/ausschreibungen.db und baue mit start.command neu auf", datos)
+        return Comprobacion("Integrität", "error", f"quick_check meldet: {veredicto}",
+                            "Lösche data/ausschreibungen.db und baue sie mit start.command neu auf", datos)
     if fichas != indexadas:
         return Comprobacion(
             "Integrität", "error",
-            f"der Textindex hat {_miles(indexadas)} Datensätze und die Tabelle "
-            f"{_miles(fichas)}: die Suche findet nicht alles",
+            f"der Textindex enthält {_miles(indexadas)} Einträge, die Tabelle "
+            f"{_miles(fichas)}: Das Suchfeld findet nicht alles",
             "python3 radar.py ingest --reiniciar-cursor", datos,
         )
     return Comprobacion(
         "Integrität", "ok",
-        f"unbeschädigt und der Textindex stimmt ({_miles(fichas)} Datensätze)", datos=datos,
+        f"unbeschädigt, und der Textindex stimmt ({_miles(fichas)} Einträge)", datos=datos,
     )
 
 
@@ -305,11 +311,15 @@ def migraciones_pendientes(bd: Path | str | None = None) -> Comprobacion:
     try:
         con = _abrir_solo_lectura(bd)
     except sqlite3.Error as exc:
-        return Comprobacion("Migrationen", "error", f"nicht zu öffnen: {exc}")
+        return Comprobacion("Migrationen", "error", f"lässt sich nicht öffnen: {exc}")
     esperadas = {
         "version_clave_grupo": db.VERSION_CLAVE_GRUPO,
+        "version_texto_norm": db.VERSION_TEXTO_NORM,
         "version_texto_reglas": db.VERSION_TEXTO_REGLAS,
         "version_snapshot": db.VERSION_SNAPSHOT,
+        # Esta no la aplica el arranque sino la búsqueda que lanza al abrirse: tras una
+        # versión con temáticas nuevas, esa primera búsqueda tarda un minuto más.
+        categorias.CLAVE_VERSION: categorias.VERSION_CATEGORIAS,
     }
     pendientes = []
     try:
@@ -335,12 +345,12 @@ def migraciones_pendientes(bd: Path | str | None = None) -> Comprobacion:
     if pendientes:
         return Comprobacion(
             "Migrationen", "aviso",
-            "es stehen Schemaänderungen aus: " + ", ".join(pendientes),
-            "Sie werden beim nächsten Start automatisch angewandt; die Gruppenschlüssel "
-            "neu zu berechnen dauert ein paar Minuten und verliert nichts",
+            "es stehen noch Änderungen am Datenbankschema aus: " + ", ".join(pendientes),
+            "Sie werden beim nächsten Öffnen der App automatisch angewendet. Die "
+            "Gruppenschlüssel neu zu berechnen dauert ein paar Minuten, verloren geht nichts",
             {"pendientes": pendientes},
         )
-    return Comprobacion("Migrationen", "ok", "die Datenbank ist aktuell")
+    return Comprobacion("Migrationen", "ok", "die Datenbank ist auf dem neuesten Stand")
 
 
 def terminos_de_busqueda(ruta: Path | str | None = None) -> Comprobacion:
@@ -354,7 +364,7 @@ def terminos_de_busqueda(ruta: Path | str | None = None) -> Comprobacion:
     if not ruta.exists():
         return Comprobacion(
             "Suchbegriffe", "aviso", f"{ruta.name} gibt es noch nicht",
-            "Wird beim Start aus config/suchprofile.beispiel.json angelegt",
+            "Die Datei wird beim Start automatisch aus config/suchprofile.beispiel.json angelegt",
             {"ruta": str(ruta)},
         )
     try:
@@ -362,28 +372,28 @@ def terminos_de_busqueda(ruta: Path | str | None = None) -> Comprobacion:
     except (OSError, ValueError) as exc:
         return Comprobacion(
             "Suchbegriffe", "error", f"{ruta.name} ist nicht lesbar: {exc}",
-            f"Hol die vorherige Kopie zurück: cp config/suchprofile.vorherige.json {ruta}",
+            f"Hol die vorherige Fassung zurück: cp config/suchprofile.vorherige.json {ruta}",
             {"ruta": str(ruta)},
         )
-    if isinstance(datos, dict):
-        datos = datos.get("profile", [])
     try:
-        perfiles = matching.validar_perfiles(datos)
+        if not isinstance(datos, (dict, list)):
+            raise ValueError("Die Datei enthält keine Suchprofile.")
+        perfiles = matching.validar_perfiles(matching.documento_interno(datos)["perfiles"])
     except (ValueError, TypeError) as exc:
         return Comprobacion(
             "Suchbegriffe", "error", str(exc),
-            "Korrigiere es im Reiter „Suchbegriffe“ oder hole "
-            "config/suchprofile.vorherige.json", {"ruta": str(ruta)},
+            "Korrigiere es im Bereich „Suchbegriffe“ oder hol "
+            "config/suchprofile.vorherige.json zurück", {"ruta": str(ruta)},
         )
     activos = matching.solo_activos(perfiles)
-    terminos = sum(len(p.starke_begriffe) + len(p.schwache_begriffe) for p in activos)
+    terminos = sum(len(p.terminos_fuertes) + len(p.terminos_debiles) for p in activos)
     avisos = matching.avisos_perfiles(perfiles)
-    resumen = (f"{len(activos)} aktive Profile von {len(perfiles)} · "
-               f"{terminos} Begriffe")
+    resumen = (f"{len(activos)} von {len(perfiles)} Suchprofilen aktiv · "
+               f"{terminos} {'Begriff' if terminos == 1 else 'Begriffe'}")
     if avisos:
         return Comprobacion("Suchbegriffe", "aviso",
-                            resumen + " — " + avisos[0],
-                            "Klick „Vorschau“ vor dem Speichern, um es zu messen",
+                            resumen + " – " + avisos[0],
+                            "Sieh dir vor dem Speichern die „Vorschau“ an, um die Wirkung zu prüfen",
                             {"avisos": avisos})
     return Comprobacion("Suchbegriffe", "ok", resumen,
                         datos={"activos": len(activos), "terminos": terminos})
@@ -397,7 +407,7 @@ def salud_de_las_fuentes(bd: Path | str | None = None) -> Comprobacion:
     try:
         con = _abrir_solo_lectura(bd)
     except sqlite3.Error as exc:
-        return Comprobacion("Quellen", "error", f"nicht zu öffnen: {exc}")
+        return Comprobacion("Quellen", "error", f"lässt sich nicht öffnen: {exc}")
     try:
         with con:
             fuentes = consultas.salud(con, busqueda.en_marcha() is not None)
@@ -407,25 +417,30 @@ def salud_de_las_fuentes(bd: Path | str | None = None) -> Comprobacion:
         con.close()
 
     if not fuentes:
-        return Comprobacion("Quellen", "aviso", "es wurde noch kein Abruf ausgeführt",
+        return Comprobacion("Quellen", "aviso", "es gab noch keinen Abruf",
                             "python3 radar.py ingest --primera-carga")
-    roto = [f["fuente"] for f in fuentes if f["aviso"] == "der letzte Abruf ist fehlgeschlagen"]
-    vacio = [f["fuente"] for f in fuentes if f["aviso"] and f["fuente"] not in roto]
+    # Una ingesta que termina bien sin traer nada es normal (un fin de semana, un festivo)
+    # y no se cuenta. Sí se cuentan un fallo y una fuente que lleva días sin publicar.
+    roto = [f"{consultas.nombre_fuente(f['fuente'])} ({f['aviso']})" for f in fuentes if f["problema"] == "fallo"]
+    parado = [f"{consultas.nombre_fuente(f['fuente'])} ({f['aviso']})" for f in fuentes
+              if f["problema"] == "parada"]
     datos = {"fuentes": [{k: f[k] for k in ("fuente", "ok", "vistos", "nuevos",
-                                            "iniciado_en", "aviso")} for f in fuentes]}
+                                            "iniciado_en", "aviso", "problema")}
+                         for f in fuentes]}
     if roto:
         return Comprobacion(
-            "Quellen", "error", "der letzte Abruf schlug fehl bei: " + ", ".join(roto),
-            "Details unter: python3 radar.py estado", datos,
+            "Quellen", "error", "der letzte Abruf ist fehlgeschlagen bei: " + ", ".join(roto),
+            "Einzelheiten zeigt: python3 radar.py estado", datos,
         )
-    if vacio:
+    if parado:
         return Comprobacion(
-            "Quellen", "aviso", "keine Datensätze beim letzten Abruf: " + ", ".join(vacio),
-            "Ein Tag ohne Veröffentlichungen kann normal sein; wenn es sich wiederholt, sieh in "
-            "python3 radar.py estado", datos,
+            "Quellen", "aviso", "es kommt nichts mehr von: " + "; ".join(parado),
+            "Hier gibt es nichts zu reparieren: Die Quelle veröffentlicht nichts. Sobald sie "
+            "es wieder tut, wird alles automatisch abgerufen", datos,
         )
     return Comprobacion("Quellen", "ok",
-                        f"{len(fuentes)} Quellen, der letzte Abruf lief überall gut",
+                        f"{len(fuentes)} {'Quelle' if len(fuentes) == 1 else 'Quellen'}, "
+                        "letzter Abruf ohne Fehler",
                         datos=datos)
 
 
@@ -441,20 +456,76 @@ def ingesta_en_marcha() -> Comprobacion:
     if activa:
         return Comprobacion(
             "Abruf", "ok",
-            f"seit {activa.get('iniciada', '?')} läuft ein Abruf "
-            f"(pid {activa.get('pid', '?')})",
+            f"läuft seit {activa.get('iniciada', '?')} "
+            f"(PID {activa.get('pid', '?')})",
             datos={"en_marcha": True, **{k: activa.get(k) for k in ("pid", "iniciada")}},
         )
     if habia:
         return Comprobacion(
             "Abruf", "aviso",
-            "es gab eine Sperre von einem Abruf, den es nicht mehr gibt; sie wurde entfernt",
-            "Nichts zu tun: passiert, wenn das Terminal mittendrin geschlossen wird. Wenn der Abruf "
-            "unvollständig blieb, starte ihn erneut und er setzt dort fort, wo er war",
+            "es gab noch eine Sperre von einem beendeten Abruf; sie wurde entfernt",
+            "Nichts zu tun: Das passiert, wenn das Terminal mittendrin geschlossen wird. War "
+            "der Abruf noch nicht fertig, starte ihn neu; er macht dort weiter, wo er war",
             {"cerrojo_huerfano": True},
         )
-    return Comprobacion("Abruf", "ok", "kein Abruf läuft",
+    return Comprobacion("Abruf", "ok", "zurzeit läuft kein Abruf",
                         datos={"en_marcha": False})
+
+
+def compactacion(bd: Path | str | None = None, *, hoy: datetime | None = None) -> Comprobacion:
+    """¿Toca `radar.py compactar`?
+
+    Solo se sugiere en una base grande que lleve tiempo sin compactar: la que acaba de
+    construir la primera carga ya está prieta, y lo que se va quedando sin usar viene de
+    meses de republicaciones. La edad se mide por la primera ficha que se vio.
+    """
+    bd = Path(bd) if bd else db.BD_POR_DEFECTO
+    if not bd.exists():
+        return Comprobacion("Komprimierung", "omitida", "noch keine Datenbank")
+    hoy = hoy or datetime.now(timezone.utc)
+    try:
+        con = _abrir_solo_lectura(bd)
+        try:
+            tamano = db.tamano_en_disco(con)
+            libres = con.execute("PRAGMA freelist_count").fetchone()[0] * \
+                con.execute("PRAGMA page_size").fetchone()[0]
+            ultima = db.leer_preferencia(con, db.CLAVE_ULTIMA_COMPACTACION)
+            primera = con.execute(
+                "SELECT MIN(visto_primera_vez) FROM licitaciones").fetchone()[0]
+        finally:
+            con.close()
+    except sqlite3.Error as exc:
+        return Comprobacion("Komprimierung", "omitida", f"nicht lesbar: {exc}")
+
+    datos = {"bytes": tamano, "paginas_libres_bytes": libres, "ultima": ultima}
+    if tamano < MB_PARA_COMPACTAR * 1e6:
+        return Comprobacion("Komprimierung", "ok", f"nicht nötig ({_mb(tamano)})", datos=datos)
+
+    def dias_desde(iso: str | None) -> float | None:
+        try:
+            momento = datetime.fromisoformat(iso)
+        except (TypeError, ValueError):
+            return None
+        if momento.tzinfo is None:
+            momento = momento.replace(tzinfo=timezone.utc)
+        return (hoy - momento).total_seconds() / 86400
+
+    desde_ultima = dias_desde(ultima)
+    if desde_ultima is not None and desde_ultima < DIAS_ENTRE_COMPACTACIONES:
+        return Comprobacion("Komprimierung", "ok",
+                            f"zuletzt vor {desde_ultima:.0f} "
+                            f"{'Tag' if round(desde_ultima) == 1 else 'Tagen'}", datos=datos)
+    edad = dias_desde(primera)
+    if desde_ultima is None and (edad is None or edad < DIAS_ENTRE_COMPACTACIONES):
+        return Comprobacion("Komprimierung", "ok", "die Datenbank ist noch jung, nicht nötig", datos=datos)
+    cuando = (f"seit {desde_ultima:.0f} Tagen nicht komprimiert" if desde_ultima is not None
+              else "noch nie komprimiert")
+    return Comprobacion(
+        "Komprimierung", "aviso",
+        f"{_gb(tamano)}, {cuando}: Durch Neuveröffentlichungen sammelt sich ungenutzter Platz an",
+        "python3 radar.py compactar (dauert ein paar Minuten, am besten bei geschlossener App)",
+        datos,
+    )
 
 
 def cache_de_historicos(dir_cache: Path | None = None) -> Comprobacion:
@@ -462,11 +533,11 @@ def cache_de_historicos(dir_cache: Path | None = None) -> Comprobacion:
 
     Antes de abrir un fichero se compara lo que ocupa de verdad con lo que dice ocupar:
     iCloud vacía los ficheros grandes de las carpetas sincronizadas y deja el hueco, y
-    abrir uno de esos dispara la descarga entera otra vez. Desde un comando que promete
-    no hacer nada, eso es lo último que puede pasar.
+    abrir uno de esos dispara la descarga entera. Desde un comando que promete no hacer
+    nada, eso es lo último que puede pasar.
 
-    No se vigila la caducidad: el servicio alemán solo se cachea por tramos ya CERRADOS
-    —un mes que terminó, un día que terminó—, y esos no vuelven a cambiar nunca.
+    No se vigila la caducidad: del Bekanntmachungsservice solo se guardan tramos ya
+    CERRADOS —un mes o un día que terminaron— y esos no vuelven a cambiar.
     """
     dir_cache = Path(dir_cache) if dir_cache else rutas.CACHE
     zips = sorted(dir_cache.glob("*.zip"))
@@ -489,24 +560,24 @@ def cache_de_historicos(dir_cache: Path | None = None) -> Comprobacion:
                 continue
         except OSError:
             sin_bytes.append(f.name)
-            continue
     total += sum(f.stat().st_size for f in parciales)
 
     datos = {"ficheros": len(zips), "bytes": total, "ilegibles": ilegibles,
              "vaciados": sin_bytes, "parciales": [f.name for f in parciales]}
-    resumen = f"{len(zips)} Dateien, {_mb(total)}"
+    resumen = f"{len(zips)} {'Datei' if len(zips) == 1 else 'Dateien'}, {_mb(total)}"
     if sin_bytes or ilegibles:
         return Comprobacion(
             "Archiv-Cache", "aviso",
             resumen + " · nicht lesbar: " + ", ".join(ilegibles + sin_bytes),
-            "Sie werden beim nächsten --backfill erneut geladen. Wenn iCloud sie geleert hat, "
-            "nimm das Projekt aus dem synchronisierten Ordner", datos,
+            "Sie werden beim nächsten --backfill automatisch neu geladen. Hat iCloud sie "
+            "ausgelagert, verschieb das Projekt aus dem synchronisierten Ordner", datos,
         )
     if parciales:
         return Comprobacion(
             "Archiv-Cache", "aviso",
-            resumen + f" · {len(parciales)} unvollständige(r) Abruf(e)",
-            "Sie setzen dort fort, wo sie abbrachen; zum Verwerfen: "
+            resumen + f" · {len(parciales)} "
+            f"{'unvollständiger Download' if len(parciales) == 1 else 'unvollständige Downloads'}",
+            "Sie werden automatisch dort fortgesetzt, wo sie abgebrochen sind. Verwerfen: "
             "python3 radar.py estado --limpiar-cache", datos,
         )
     return Comprobacion("Archiv-Cache", "ok", resumen, datos=datos)
@@ -524,33 +595,33 @@ def tarea_diaria() -> Comprobacion:
     if not estado["instalada"]:
         return Comprobacion(
             "Tägliche Aufgabe", "aviso", "kein automatischer Abruf eingerichtet",
-            "Wenn du sie willst: python3 radar.py programar --hora 8 --minuto 30", datos,
+            "Falls du ihn möchtest: python3 radar.py programar --hora 8 --minuto 30", datos,
         )
     try:
         with open(programar.PLIST, "rb") as fh:
             plist = plistlib.load(fh)
     except (OSError, ValueError) as exc:
-        return Comprobacion("Tägliche Aufgabe", "error", f"die plist ist nicht lesbar: {exc}",
+        return Comprobacion("Tägliche Aufgabe", "error", f"die plist-Datei ist nicht lesbar: {exc}",
                             "python3 radar.py programar", datos)
 
     cuando = plist.get("StartCalendarInterval") or {}
     argumentos = plist.get("ProgramArguments") or []
     datos["hora"] = f"{cuando.get('Hour', '?'):02}:{cuando.get('Minute', 0):02}"
     datos["argumentos"] = argumentos
-    resumen = f"installiert um {datos['hora']}"
+    resumen = f"eingerichtet für {datos['hora']} Uhr"
 
     if argumentos and not Path(argumentos[0]).exists():
         return Comprobacion(
             "Tägliche Aufgabe", "error",
-            f"{resumen}, zeigt aber auf ein Python, das es nicht mehr gibt ({argumentos[0]}): "
-            "läuft jeden Morgen und tut nichts",
+            f"{resumen}, verweist aber auf ein Python, das es nicht mehr gibt "
+            f"({argumentos[0]}): Sie läuft jeden Morgen und tut nichts",
             "python3 radar.py programar", datos,
         )
     guion = next((a for a in argumentos if a.endswith("radar.py")), None)
     if guion and Path(guion).resolve().parent != RAIZ:
         return Comprobacion(
             "Tägliche Aufgabe", "error",
-            f"{resumen}, zeigt aber auf eine andere Kopie des Projekts ({guion})",
+            f"{resumen}, verweist aber auf eine andere Kopie des Projekts ({guion})",
             "python3 radar.py programar", datos,
         )
     if not estado["cargada"]:
@@ -558,7 +629,7 @@ def tarea_diaria() -> Comprobacion:
             "Tägliche Aufgabe", "error", f"{resumen}, aber launchd hat sie nicht geladen",
             "python3 radar.py programar", datos,
         )
-    return Comprobacion("Tägliche Aufgabe", "ok", resumen + " y cargada en launchd",
+    return Comprobacion("Tägliche Aufgabe", "ok", resumen + " und in launchd geladen",
                         datos=datos)
 
 
@@ -573,10 +644,65 @@ def registro_de_la_tarea() -> Comprobacion:
     if tam > MB_MAXIMO_LOG * 1e6:
         return Comprobacion(
             "Protokoll der Aufgabe", "aviso",
-            f"{log.name} belegt {_mb(tam)} und niemand rotiert es",
-            f"Lösch es, es geht nichts verloren: rm {log}", datos,
+            f"{log.name} belegt {_mb(tam)} und wird nie gekürzt",
+            f"Lösch die Datei, es geht nichts verloren: rm {log}", datos,
         )
     return Comprobacion("Protokoll der Aufgabe", "ok", f"{log.name}, {_mb(tam)}",
+                        datos=datos)
+
+
+def _dia_de_prueba(hoy: date) -> date:
+    """El último día laborable cerrado con margen: el de ayer puede no estar todavía a
+    primera hora, y en fin de semana no se publica casi nada."""
+    dia = hoy - timedelta(days=2)
+    while dia.weekday() >= 5:
+        dia -= timedelta(days=1)
+    return dia
+
+
+def servicio_de_anuncios(*, ejecutar: bool = False, timeout: int = 15,
+                         hoy: date | None = None) -> Comprobacion:
+    """¿Contesta el Bekanntmachungsservice, y con el formato que se le pide?
+
+    Pide un día cerrado con la misma cabecera `Accept` que el conector y lee solo los
+    primeros bytes: basta para ver que es un ZIP, y se cierra sin bajarlo entero.
+    """
+    nombre = "Bekanntmachungsservice"
+    if not ejecutar:
+        return Comprobacion(nombre, "omitida", "nicht abgefragt",
+                            "python3 radar.py doctor --con-red")
+    dia = _dia_de_prueba(hoy or oeffentlichevergabe._hoy_berlin())
+    url = f"{oeffentlichevergabe.BASE}?pubDay={dia.isoformat()}"
+    datos = {"url": url}
+    peticion = urllib.request.Request(url, headers={
+        "Accept": oeffentlichevergabe.ACEPTA["ocds"], "User-Agent": net.USER_AGENT})
+    reintenta = "Versuch es später noch einmal: python3 radar.py doctor --con-red"
+    try:
+        with net._abrir(peticion, timeout) as respuesta:
+            inicio = respuesta.read(4)
+    except urllib.error.HTTPError as exc:
+        codigo = exc.code
+        exc.close()
+        datos["codigo"] = codigo
+        if codigo == 404:
+            return Comprobacion(nombre, "ok", f"antwortet (am {dia:%d.%m.%Y} wurde nichts "
+                                "veröffentlicht)", datos=datos)
+        motivo = consultas.explicar_fallo(f"{url} -> HTTP {codigo}")
+        if codigo == 429 or codigo >= 500:
+            return Comprobacion(nombre, "aviso", motivo, reintenta, datos)
+        # Un 400 o un 406 a una petición que siempre ha valido: ha cambiado el servicio.
+        return Comprobacion(
+            nombre, "error", motivo,
+            "Der Dienst hat vermutlich seine Schnittstelle geändert. Sieh nach, ob es eine "
+            "neue Version gibt: python3 radar.py actualizar", datos)
+    except (net.ErrorRed, OSError) as exc:
+        # Como con la versión: quedarse sin red no es una avería del programa.
+        return Comprobacion(nombre, "aviso", consultas.explicar_fallo(f"ErrorRed: {exc}"),
+                            reintenta, datos)
+    if not inicio.startswith(b"PK"):
+        return Comprobacion(nombre, "aviso", "antwortet, aber nicht mit einer ZIP-Datei",
+                            reintenta, datos)
+    return Comprobacion(nombre, "ok", f"erreichbar (Abruf für den {dia:%d.%m.%Y} geprüft)",
                         datos=datos)
 
 
@@ -590,7 +716,7 @@ def version_publicada(*, ejecutar: bool = False, timeout: int = 8) -> Comprobaci
     from . import __version__
 
     if not ejecutar:
-        return Comprobacion("Version", "omitida", f"{__version__} installiert (ungeprüft, "
+        return Comprobacion("Version", "omitida", f"{__version__} installiert (nicht geprüft, "
                             "ob es eine neuere gibt)", "python3 radar.py doctor --con-red",
                             {"instalada": __version__})
     from . import actualizacion
@@ -619,7 +745,7 @@ def diagnosticar(*, bd: Path | str | None = None, perfiles: Path | str | None = 
     """Todas las comprobaciones, en el orden en que conviene leerlas.
 
     Primero lo que impide arrancar (Python, certificados, disco), luego lo que hay
-    dentro (base, Begriffe), y al final lo que se puede consultar en la aplicación
+    dentro (base, términos), y al final lo que se puede consultar en la aplicación
     (fuentes, caché, tarea).
     """
     return [
@@ -629,12 +755,14 @@ def diagnosticar(*, bd: Path | str | None = None, perfiles: Path | str | None = 
         base_de_datos(bd),
         integridad_de_la_base(bd, ejecutar=integridad),
         migraciones_pendientes(bd),
+        compactacion(bd),
         terminos_de_busqueda(perfiles),
         salud_de_las_fuentes(bd),
         ingesta_en_marcha(),
         cache_de_historicos(),
         tarea_diaria(),
         registro_de_la_tarea(),
+        servicio_de_anuncios(ejecutar=con_red),
         version_publicada(ejecutar=con_red),
     ]
 

@@ -4,11 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Ausschreibungsradar</title>
+  <script>
+    try {
+      var t = localStorage.getItem('tema-app');
+      if (t === 'claro' || t === 'oscuro') document.documentElement.dataset.tema = t;
+    } catch (e) {}
+  </script>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23142CD1'/%3E%3Cg fill='none' stroke='%23fff' stroke-linecap='round'%3E%3Cpath d='M8 8a16 16 0 0 1 16 16' stroke-width='2' opacity='.45'/%3E%3Cpath d='M8 14a10 10 0 0 1 10 10' stroke-width='2' opacity='.75'/%3E%3Cpath d='M8 24 19.3 12.7' stroke-width='2.2'/%3E%3C/g%3E%3Ccircle cx='8' cy='24' r='2.1' fill='%23fff'/%3E%3Ccircle cx='21' cy='18.5' r='2.7' fill='%237BE9E4'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <!-- Los iconos, dibujados una sola vez. Se usan con &lt;use href="#ico-bandeja"&gt;, que es un
-       elemento que `app.js` puede crear sin meter nada en `innerHTML` que venga de un
+       elemento que la interfaz (`js/`) puede crear sin meter nada en `innerHTML` que venga de un
        pliego. Sin build step no hay otra manera de no repetir el path en cada una de
        las cien tarjetas de la lista. Heredan el color con `currentColor`, así que los
        dos temas y los estados salen gratis. -->
@@ -21,6 +28,16 @@
       <symbol id="ico-calendario" viewBox="0 0 24 24">
         <rect x="3.5" y="5.5" width="17" height="14" rx="1.8"/>
         <path d="M8 3.5v4M16 3.5v4M3.5 10.5h17"/>
+      </symbol>
+      <!-- El calendario con el día marcado: «Hoy». -->
+      <symbol id="ico-hoy" viewBox="0 0 24 24">
+        <rect x="3.5" y="5.5" width="17" height="14" rx="1.8"/>
+        <path d="M8 3.5v4M16 3.5v4M3.5 10.5h17M9 15l2.2 2.2 4-4.2"/>
+      </symbol>
+      <!-- Una puerta abierta: un sistema dinámico en el que se puede entrar. -->
+      <symbol id="ico-puerta" viewBox="0 0 24 24">
+        <path d="M3.5 20.5h17M6 20.5V5a1.2 1.2 0 0 1 1.2-1.2H13V20.5"/>
+        <path d="M13 5.8l5 1.4v13.3M10 12.2v.1"/>
       </symbol>
       <symbol id="ico-trofeo" viewBox="0 0 24 24">
         <path d="M7.5 4h9v4.5a4.5 4.5 0 0 1-9 0z"/>
@@ -45,6 +62,14 @@
         <path d="M14.5 9.5h3.2a.8.8 0 0 1 .8.8v10.2M3.5 20.5h17"/>
         <path d="M8.8 8h2M8.8 11.5h2M8.8 15h2"/>
       </symbol>
+      <symbol id="ico-copiar" viewBox="0 0 24 24">
+        <rect x="8.5" y="8.5" width="11" height="11" rx="2"/>
+        <path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>
+      </symbol>
+      <symbol id="ico-info" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.5"/>
+        <path d="M12 11v5.2M12 7.8v.1"/>
+      </symbol>
       <symbol id="ico-reloj" viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="8.5"/>
         <path d="M12 7.2V12l3.2 2"/>
@@ -61,190 +86,779 @@
         <circle cx="12" cy="12" r="2.8"/>
       </symbol>
       <symbol id="ico-visto" viewBox="0 0 24 24"><path d="M4.5 12.5l5 5 10-11"/></symbol>
+      <!-- Doble marca, como un mensaje leído: «vista» no es presentada (la marca sola). -->
+      <symbol id="ico-leida" viewBox="0 0 24 24"><path d="M2 12.5l4.5 4.5 9.5-10.5"/><path d="M11.5 16.5l.5.5 9.5-10.5"/></symbol>
       <symbol id="ico-cruz" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+      <symbol id="ico-atras" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
       <symbol id="ico-punto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/></symbol>
+      <symbol id="ico-capas" viewBox="0 0 24 24">
+        <path d="M12 4 3.5 8.5 12 13l8.5-4.5z"/>
+        <path d="M3.5 12.5 12 17l8.5-4.5M3.5 16.5 12 21l8.5-4.5"/>
+      </symbol>
+      <symbol id="ico-sol" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="4"/>
+        <path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
+      </symbol>
+      <symbol id="ico-luna" viewBox="0 0 24 24">
+        <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/>
+      </symbol>
+      <symbol id="ico-tema" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.5"/>
+        <path d="M12 3.5v17"/>
+      </symbol>
     </defs>
   </svg>
-  <header class="cabecera">
-    <div class="titulo">
-      <h1>Ausschreibungsradar</h1>
-      <p class="sub">Security-Awareness und E-Mail-Sicherheit · Ausschreibungen von Bund, Ländern und Kommunen</p>
-      <div class="busqueda-ahora">
-        <button id="buscar-ahora" class="boton-pri"><svg class="ico" aria-hidden="true"><use href="#ico-buscar"/></svg>Jetzt suchen</button>
-        <span id="ultima-busqueda" class="pista"></span>
-      </div>
-    </div>
-    <div class="kpis" id="kpis"></div>
-  </header>
+  <!-- Pantalla de arranque. Tapa la aplicación entera mientras se hacen las dos cosas
+       que tocan al abrir, en este orden: instalar la versión nueva del programa si la
+       hay, y traer las licitaciones publicadas desde la última vez.
 
-  <!-- Carga en segundo plano. Se rellena desde /api/busqueda-estado: la ingesta corre
-       en otro proceso y la base va creciendo mientras se trabaja aquí. -->
-  <div id="carga" class="carga" hidden>
-    <div class="carga-texto">
-      <strong id="carga-titulo"></strong>
-      <!-- El botón de parar. No es un adorno: desde que la aplicación se pone al día
-           sola al abrirse, puede empezar a bajar cerca de un giga sin que nadie lo haya
-           pedido en ese momento. Poder decir que no es parte del trato. -->
-      <button id="carga-parar" class="boton-sec" type="button">Abbrechen</button>
-      <span id="carga-detalle" class="pista"></span>
-      <!-- El latido: lo único que se mueve solo. Es la respuesta a «¿sigue viva?». -->
-      <span id="carga-latido" class="pista"></span>
-    </div>
-    <div class="carga-barras">
-      <label>
-        <span id="carga-etapa-txt"></span>
-        <progress id="carga-etapa" max="100" value="0"></progress>
-      </label>
-      <label>
-        <span id="carga-tarea-txt"></span>
-        <progress id="carga-tarea" max="100"></progress>
-      </label>
+       Va SIN `hidden` a propósito: si se pintara la bandeja y el JavaScript la tapara
+       después, se vería el parpadeo. La quita `cerrarArranque()`, que se llama desde
+       todos los finales posibles —búsqueda terminada, fallo, carga inicial en marcha—.
+
+       Hay dos salidas manuales y las dos nacen ocultas: `#arranque-lenta`, cuando la
+       búsqueda pasa de un par de minutos (avanza, pero va despacio), y
+       `#arranque-colgado`, cuando deja de dar señales de vida (ver `vigilarCuelgue()`
+       en js/). Antes solo existía la segunda, y una búsqueda lenta pero viva dejaba
+       la pantalla puesta durante horas.
+
+       No hay barra de etapas como en `#carga`: una búsqueda normal no las tiene, y de la
+       carga inicial aquí solo se espera la etapa 1, la de unos minutos. -->
+  <div id="arranque" class="arranque" role="status" aria-live="polite">
+    <div class="arranque-caja" id="arranque-caja">
+      <span class="arranque-logo">
+        <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+            <defs>
+              <linearGradient id="logo-arranque" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#2A3270"/>
+                <stop offset="1" stop-color="#142CD1"/>
+              </linearGradient>
+            </defs>
+            <rect width="32" height="32" rx="8" fill="url(#logo-arranque)"/>
+            <g fill="none" stroke="#fff" stroke-linecap="round">
+              <path d="M8 8a16 16 0 0 1 16 16" stroke-width="2" opacity=".45"/>
+              <path d="M8 14a10 10 0 0 1 10 10" stroke-width="2" opacity=".75"/>
+              <path d="M8 24 19.3 12.7" stroke-width="2.2"/>
+            </g>
+            <circle cx="8" cy="24" r="2.1" fill="#fff"/>
+            <circle cx="21" cy="18.5" r="2.7" fill="#7BE9E4"/>
+          </svg>
+      </span>
+      <!-- Tras una actualización, o la primera vez que se abre: qué versión ha entrado y
+           qué trae. Se lee mientras el paso 2 sigue buscando debajo, que es justo el rato
+           en que no hay otra cosa que hacer. Lo rellena `pintarNovedades()` con lo que
+           devuelve /api/novedades. -->
+      <section id="arranque-novedades" class="arranque-novedades" hidden>
+        <p class="arranque-ok"><svg class="ico" aria-hidden="true"><use href="#ico-visto"/></svg><span id="novedades-titulo"></span></p>
+        <p id="novedades-sub" class="pista"></p>
+        <div id="novedades-lista" class="novedades-lista" tabindex="0"
+             aria-label="Neuigkeiten dieser Version"></div>
+      </section>
+      <p id="arranque-paso" class="arranque-paso"></p>
+      <h2 id="arranque-titulo">Radar wird geöffnet …</h2>
+      <!-- Solo la primera vez, mientras se hace la etapa 1 de la carga inicial: por qué
+           tarda unos minutos y qué viene después. Lo enseña `pintarPrimeraVez()`, y la
+           línea de la etapa la rellena `pintarArranque()` con el texto de
+           `pipeline.ETAPAS_PRIMERA_CARGA`. -->
+      <div id="arranque-explica" class="arranque-explica" hidden>
+        <p>Du öffnest den Radar auf diesem Rechner zum ersten Mal, die Datenbank ist also
+           noch leer. Dieser erste Teil dauert ein paar Minuten. Danach kannst du loslegen,
+           und die restliche Historie lädt im Hintergrund weiter.</p>
+        <p id="arranque-explica-etapa" class="pista"></p>
+      </div>
+      <p id="arranque-frase" class="arranque-frase"></p>
+      <progress id="arranque-barra" max="100"></progress>
+      <p id="arranque-tiempo" class="pista"></p>
+      <!-- Cuando la búsqueda se alarga. No es una avería —la que lo motivó tardó 1h45
+           bajando a 0,05 MB/s y avanzaba todo el rato—, así que no se dice
+           «colgado»: se dice por qué tarda y se deja entrar, recomendando esperar,
+           porque el resumen de lo nuevo solo sale al terminar. Lo enseña
+           `pintarLentitud()`; la explicación la redacta `busqueda.explicar_lentitud()`. -->
+      <div id="arranque-lenta" class="arranque-lenta" hidden>
+        <p><strong>Der Abruf läuft noch.</strong> Warte am besten, bis er fertig ist: Dann
+           siehst du den Überblick über alles Neue.</p>
+        <p id="arranque-lenta-porque" class="pista"></p>
+        <button id="arranque-sin-esperar" class="boton-sec">Trotzdem öffnen</button>
+        <p class="pista">Der Abruf läuft dann im Hintergrund weiter, und oben siehst du,
+           wenn er fertig ist.</p>
+      </div>
+      <!-- Al terminar: qué ha traído la búsqueda y en qué versión estás, y no se entra
+           hasta pulsar «Weiter». Lo rellena `mostrarResumenArranque()`. -->
+      <section id="arranque-resumen" class="arranque-resumen" hidden>
+        <div id="arranque-resumen-cuerpo"></div>
+        <p id="arranque-version" class="arranque-version"></p>
+        <button id="arranque-continuar" class="boton-pri">Weiter</button>
+      </section>
+      <div id="arranque-colgado" class="arranque-colgado" hidden>
+        <p id="arranque-colgado-txt" class="pista"></p>
+        <button id="arranque-entrar" class="boton-sec">Trotzdem öffnen</button>
+      </div>
     </div>
   </div>
 
-  <div id="avisos" class="avisos" hidden></div>
+  <!-- Los avisos al entrar: las llamadas que tocan hoy, lo que sigues y ha cambiado (plazo, documentos,
+       rectificación, anulación) o se ha adjudicado, y las relicitaciones esperadas cuya
+       ventana se abre. Solo se quita con «OK», que apunta lo enseñado para
+       no volver a avisar. Lo rellena `avisarAdjudicaciones()`. -->
+  <div id="adjudicadas" class="adjudicadas" role="alertdialog" aria-modal="true"
+       aria-labelledby="adjudicadas-titulo" hidden>
+    <div class="adjudicadas-caja">
+      <h2 id="adjudicadas-titulo"></h2>
+      <ul id="adjudicadas-lista" class="adjudicadas-lista"></ul>
+      <button id="adjudicadas-ok" class="boton-pri">OK</button>
+    </div>
+  </div>
 
-  <!-- Aviso de versión nueva. Va en su propio hueco y no en #avisos porque ese lo
-       reescribe entero cada refresco de los contadores, y se lo llevaría por delante. -->
-  <div id="aviso-version" class="avisos" hidden></div>
+  <!-- La aplicación, en tres columnas como Zepo Desk: la barra lateral con las vistas, el
+       contenido de la vista elegida y la ficha de la licitación abierta. El scroll vive
+       dentro de `.cuerpo` y no en la página: la barra lateral y la cabecera de la vista se
+       quedan quietas mientras se recorre la lista, como en cualquier app de macOS.
 
-  <!-- Qué cubre y qué no. Plegado de fábrica: es contexto permanente, no una alarma, y
-       un cartel fijo con seis puntos se deja de leer a la semana. Va fuera de #avisos
-       porque ese se reescribe entero cada refresco. El <details> abre y cierra solo, sin
-       JavaScript; lo único que pone el JS son las cifras y recordar si lo dejaste abierto. -->
-  <details id="cobertura" class="cobertura">
-    <summary id="cobertura-resumen">Was dieser Radar abdeckt – und was nicht</summary>
-    <ul id="cobertura-lista"></ul>
+       Los ids son los de siempre. La interfaz los busca por id y no por posición, así que
+       moverlos de sitio no le cambia nada; lo comprueba `tests/test_interfaz.py`. -->
+  <div class="app" id="app">
+    <nav class="lateral" aria-label="Ansichten">
+      <div class="lateral-cabeza">
+        <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+          <defs>
+            <linearGradient id="logo-lateral" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#2A3270"/>
+              <stop offset="1" stop-color="#142CD1"/>
+            </linearGradient>
+          </defs>
+          <rect width="32" height="32" rx="8" fill="url(#logo-lateral)"/>
+          <g fill="none" stroke="#fff" stroke-linecap="round">
+            <path d="M8 8a16 16 0 0 1 16 16" stroke-width="2" opacity=".45"/>
+            <path d="M8 14a10 10 0 0 1 10 10" stroke-width="2" opacity=".75"/>
+            <path d="M8 24 19.3 12.7" stroke-width="2.2"/>
+          </g>
+          <circle cx="8" cy="24" r="2.1" fill="#fff"/>
+          <circle cx="21" cy="18.5" r="2.7" fill="#7BE9E4"/>
+        </svg>
+        <span class="lateral-nombre">Ausschreibungsradar</span>
+      </div>
 
-    <!-- Ampliar el archivo. Vive aquí y no en los ajustes porque la pregunta («¿desde
-         cuándo tengo datos?») se hace justo al leer el punto del archivo de la lista de
-         arriba, y la respuesta y el remedio deben estar en el mismo sitio. Nada de esto
-         se descarga solo: el botón es el único camino, y dice lo que cuesta antes de
-         pulsarlo. -->
-    <div id="historico" class="historico" hidden>
-      <p id="historico-texto"></p>
-      <div class="historico-accion">
-        <button id="historico-ampliar" type="button" class="boton-sec"></button>
-        <span id="historico-estado"></span>
+      <div class="lateral-lista" role="tablist" aria-orientation="vertical">
+        <button class="tab activo" role="tab" aria-selected="true" aria-controls="vista-hoy"
+                data-vista="hoy"><span class="tab-ico tono-acento"><svg class="ico" aria-hidden="true"><use href="#ico-hoy"/></svg></span><span class="tab-txt">Heute</span><span class="cuenta" id="cuenta-hoy" title="Anrufe für heute"></span></button>
+
+        <p class="lateral-seccion">Ausschreibungen</p>
+        <button class="tab" role="tab" aria-selected="false" aria-controls="vista-bandeja"
+                data-vista="bandeja"><span class="tab-ico tono-acento"><svg class="ico" aria-hidden="true"><use href="#ico-bandeja"/></svg></span><span class="tab-txt">Posteingang</span><span class="cuenta" id="cuenta-bandeja" title="ungeprüft"></span></button>
+        <!-- «N nuevas desde tu última visita», colgando de la Bandeja porque es un filtro
+             de ella y no una vista aparte. Lo rellena `cargarResumen()`. -->
+        <button class="tab novedades" id="tab-novedades" hidden></button>
+        <button class="tab" role="tab" aria-selected="false" aria-controls="vista-resumen"
+                data-vista="resumen"><span class="tab-ico tono-ambar"><svg class="ico" aria-hidden="true"><use href="#ico-destello"/></svg></span><span class="tab-txt">Überblick</span></button>
+        <button class="tab" role="tab" aria-selected="false" aria-controls="vista-otras"
+                data-vista="otras"><span class="tab-ico tono-violeta"><svg class="ico" aria-hidden="true"><use href="#ico-capas"/></svg></span><span class="tab-txt">Weitere Ausschreibungen</span></button>
+        <button class="tab" role="tab" aria-selected="false" aria-controls="vista-sda"
+                data-vista="sda"><span class="tab-ico tono-turquesa"><svg class="ico" aria-hidden="true"><use href="#ico-puerta"/></svg></span><span class="tab-txt">Dynamische Systeme</span><span class="cuenta" id="cuenta-sda" title="noch zu entscheiden"></span></button>
+
+        <p class="lateral-seccion">Markt</p>
+        <button class="tab" role="tab" aria-selected="false" aria-controls="vista-siguiendo"
+                data-vista="siguiendo"><span class="tab-ico tono-acento"><svg class="ico" aria-hidden="true"><use href="#ico-ojo"/></svg></span><span class="tab-txt">Beobachtet</span><span class="cuenta" id="cuenta-siguiendo" title="laufend"></span></button>
+        <button class="tab" role="tab" aria-selected="false" aria-controls="vista-vencimientos"
+                data-vista="vencimientos"><span class="tab-ico tono-rojo"><svg class="ico" aria-hidden="true"><use href="#ico-calendario"/></svg></span><span class="tab-txt">Vertragsenden</span></button>
+        <button class="tab" role="tab" aria-selected="false" aria-controls="vista-adjudicatarios"
+                data-vista="adjudicatarios"><span class="tab-ico tono-verde"><svg class="ico" aria-hidden="true"><use href="#ico-trofeo"/></svg></span><span class="tab-txt">Auftragnehmer</span></button>
+        <button class="tab" role="tab" aria-selected="false" aria-controls="vista-organismos"
+                data-vista="organismos"><span class="tab-ico tono-ambar"><svg class="ico" aria-hidden="true"><use href="#ico-organo"/></svg></span><span class="tab-txt">Vergabestellen</span></button>
+        <button class="tab" role="tab" aria-selected="false" aria-controls="vista-analitica"
+                data-vista="analitica"><span class="tab-ico tono-turquesa"><svg class="ico" aria-hidden="true"><use href="#ico-grafico"/></svg></span><span class="tab-txt">Auswertung</span></button>
+      </div>
+
+      <div class="lateral-pie">
+        <button class="tab" role="tab" aria-selected="false" aria-controls="vista-ajustes"
+                data-vista="ajustes"><span class="tab-ico tono-gris"><svg class="ico" aria-hidden="true"><use href="#ico-ajustes"/></svg></span><span class="tab-txt">Suchbegriffe</span></button>
+        <button class="tab" role="tab" aria-selected="false" aria-controls="vista-cobertura"
+                data-vista="cobertura"><span class="tab-ico tono-gris"><svg class="ico" aria-hidden="true"><use href="#ico-info"/></svg></span><span class="tab-txt">Abdeckung und Grenzen</span></button>
+        <button class="tab" role="tab" aria-selected="false" aria-controls="vista-versiones"
+                data-vista="versiones"><span class="tab-ico tono-gris"><svg class="ico" aria-hidden="true"><use href="#ico-reloj"/></svg></span><span class="tab-txt">Versionsverlauf</span></button>
+        <!-- El estado del radar, que antes ocupaba la cabecera y el pie de página: cuándo
+             fue la última búsqueda (o por dónde va la que está en marcha), cómo fue cada
+             fuente y en qué versión estás. -->
+        <div class="lateral-estado-fila">
+          <div class="estado">
+            <span id="ultima-busqueda"></span>
+            <span id="salud"></span>
+            <span id="version-app"></span>
+          </div>
+          <button id="tema-rapido" class="tema-rapido" type="button" title="Darstellung: automatisch (zum Wechseln klicken)" aria-label="Darstellung wechseln">
+            <svg class="ico" aria-hidden="true"><use id="tema-rapido-ico" href="#ico-tema"/></svg>
+            <span id="tema-rapido-txt">Auto</span>
+          </button>
+        </div>
+      </div>
+    </nav>
+
+    <div class="contenido">
+      <!-- La cabecera de la vista. La rellena `mostrarVista()` con el `data-titulo`, el
+           `data-icono`, el `data-tono` y el párrafo `.intro` de la sección que se abre:
+           así el texto de cada vista vive al lado de su marcado y no en el JavaScript. -->
+      <header class="vista-cabecera">
+        <button id="atras" class="atras" type="button" disabled title="Keine vorherige Ansicht" aria-label="Keine vorherige Ansicht"><svg class="ico" aria-hidden="true"><use href="#ico-atras"/></svg></button>
+        <span class="vista-icono tono-acento" id="vista-icono"><svg class="ico" aria-hidden="true"><use id="vista-icono-uso" href="#ico-hoy"/></svg></span>
+        <div class="vista-titulos">
+          <h1 id="vista-titulo">Heute</h1>
+          <p id="vista-sub" class="vista-sub"></p>
+        </div>
+        <div class="vista-acciones" id="vista-acciones">
+          <button id="limpiar-abrir" class="boton-sec" data-en-vista="bandeja">Ungeprüfte aufräumen …</button>
+          <a id="exportar-excel" class="boton-sec" href="/api/bandeja.xlsx" download data-en-vista="bandeja">Excel exportieren</a>
+          <a id="exportar" class="boton-sec" href="/api/export.csv" download data-en-vista="bandeja">CSV exportieren</a>
+          <a id="siguiendo-exportar" class="boton-sec" href="/api/siguiendo.xlsx" download data-en-vista="siguiendo" hidden>Excel exportieren</a>
+          <a id="vencimientos-exportar" class="boton-sec" href="/api/vencimientos.xlsx" download data-en-vista="vencimientos" hidden>Excel exportieren</a>
+          <a id="adjudicatarios-exportar" class="boton-sec" href="/api/adjudicatarios.xlsx" download data-en-vista="adjudicatarios" hidden>Excel exportieren</a>
+          <a id="organismos-exportar" class="boton-sec" href="/api/organismos.xlsx" download data-en-vista="organismos" hidden>Excel exportieren</a>
+          <button id="analitica-pdf" class="boton-sec" data-en-vista="analitica" hidden>PDF exportieren</button>
+        </div>
+      </header>
+
+      <div class="cuerpo" id="cuerpo">
+        <div class="cuerpo-ancho">
+          <!-- Solo sale en el PDF: de qué ámbito y qué día es lo que se ha exportado. Lo
+               rellena `exportarPdf()` justo antes de imprimir. -->
+          <p id="impresion-cabecera" class="solo-impresion impresion-cabecera"></p>
+          <!-- Carga en segundo plano. Se rellena desde /api/busqueda-estado: la ingesta corre
+               en otro proceso y la base va creciendo mientras se trabaja aquí. -->
+          <div id="carga" class="carga" hidden>
+            <div class="carga-texto">
+              <strong id="carga-titulo"></strong>
+              <span id="carga-detalle" class="pista"></span>
+              <!-- El latido: lo único que se mueve solo. Es la respuesta a «¿sigue viva?». -->
+              <span id="carga-latido" class="pista"></span>
+            </div>
+            <div class="carga-barras">
+              <label>
+                <span id="carga-etapa-txt"></span>
+                <progress id="carga-etapa" max="100" value="0"></progress>
+              </label>
+              <label>
+                <span id="carga-tarea-txt"></span>
+                <progress id="carga-tarea" max="100"></progress>
+              </label>
+            </div>
+          </div>
+
+          <!-- Una búsqueda que ha terminado mientras se trabajaba —la que siguió por detrás
+               tras «Trotzdem öffnen», o la de «Jetzt suchen»—. Se queda hasta cerrarlo:
+               es la única forma de enterarse de lo que ha traído sin ir a buscarlo. -->
+          <div id="busqueda-terminada" class="carga terminada" hidden>
+            <div class="carga-texto">
+              <strong id="terminada-titulo"></strong>
+              <span id="terminada-detalle" class="pista"></span>
+            </div>
+            <div class="terminada-botones">
+              <button id="terminada-ver" class="boton-sec">Überblick ansehen</button>
+              <button id="terminada-cerrar" class="boton-sec">Schließen</button>
+            </div>
+          </div>
+
+          <div id="avisos" class="avisos" hidden></div>
+
+          <!-- Aviso de que la versión nueva NO se ha podido instalar al abrir. Ya no lleva
+               botón: la instalación la hace sola la pantalla de arranque, y si falla se vuelve
+               a intentar la próxima vez que se abra. Va en su propio hueco y no en #avisos
+               porque ese lo reescribe entero cada refresco de los contadores. -->
+          <div id="aviso-version" class="avisos" hidden></div>
+
+          <main>
+            <!-- Lo que hay que hacer hoy. Es la vista con la que se abre: la rellena
+                 `cargarHoy()`. -->
+            <section id="vista-hoy" role="tabpanel" data-titulo="Heute" data-icono="ico-hoy"
+                     data-tono="acento">
+              <p class="intro">Wen du anrufen solltest, was sich bei Beobachtetem geändert hat
+                und welche Neuausschreibungen bald kommen.</p>
+              <div id="hoy" class="analitica"></div>
+            </section>
+
+            <section id="vista-bandeja" role="tabpanel" hidden data-titulo="Posteingang" data-icono="ico-bandeja"
+                     data-tono="acento">
+              <p class="intro">Was zu deinen Suchprofilen passt. Jede Zahl ist ein Filter: Klick
+                darauf, und die Liste zeigt genau diese Ausschreibungen.</p>
+              <div class="kpis" id="kpis"></div>
+              <div class="filtros" id="filtros">
+                <input type="search" id="q" placeholder="In Gegenstand, Vergabestelle, Geschäftszeichen suchen …" autocomplete="off">
+                <select id="perfil"><option value="">Alle Suchprofile</option></select>
+                <select id="estado">
+                  <option value="">Alles außer Verworfenem</option>
+                  <option value="nuevo">Ungeprüft</option>
+                  <option value="vista">Gesehen</option>
+                  <option value="siguiendo">Beobachtet</option>
+                  <option value="presentada">Abgegeben</option>
+                  <option value="descartado">Verworfen</option>
+                </select>
+                <select id="bundesland"><option value="">Ganz Deutschland</option></select>
+                <select id="importe_min">
+                  <option value="">Beliebiger Wert</option>
+                  <option value="25000">Ab 25.000 €</option>
+                  <option value="50000">Ab 50.000 €</option>
+                  <option value="100000">Ab 100.000 €</option>
+                  <option value="300000">Ab 300.000 €</option>
+                </select>
+                <select id="orden" aria-label="Sortierung">
+                  <option value="reciente">Neueste zuerst</option>
+                  <option value="urgencia">Früheste Frist zuerst</option>
+                  <option value="puntuacion">Beste Passung zuerst</option>
+                  <option value="antigua">Älteste zuerst</option>
+                  <option value="importe">Höchster Wert zuerst</option>
+                </select>
+                <label class="check"><input type="checkbox" id="vivas" checked> Nur laufende</label>
+                <label class="check"><input type="checkbox" id="con-plazo"> Ohne Frist ausblenden</label>
+                <button id="mas-filtros-boton" class="boton-sec" aria-expanded="false"
+                        aria-controls="mas-filtros">Mehr Filter</button>
+                <!-- «Más filtros»: una segunda fila que se despliega con el botón. Organismo y
+                     empresa buscan el texto dentro del nombre (con sugerencias); las fechas son
+                     las de la PRIMERA publicación del expediente. Las opciones las pide
+                     `cargarOpcionesBandeja()` al abrirla. -->
+                <div id="mas-filtros" class="mas-filtros" hidden>
+                  <input type="search" id="f-organo" list="f-organos" placeholder="Vergabestelle"
+                         autocomplete="off" aria-label="Vergabestelle">
+                  <datalist id="f-organos"></datalist>
+                  <input type="search" id="f-empresa" list="f-empresas" placeholder="Auftragnehmer"
+                         autocomplete="off" aria-label="Auftragnehmer">
+                  <datalist id="f-empresas"></datalist>
+                  <select id="f-cpv" aria-label="CPV-Code"><option value="">Alle CPV-Codes</option></select>
+                  <select id="f-procedimiento" aria-label="Verfahrensart">
+                    <option value="">Alle Verfahrensarten</option>
+                  </select>
+                  <select id="f-importe-max" aria-label="Höchster Auftragswert">
+                    <option value="">Ohne Obergrenze</option>
+                    <option value="25000">Bis 25.000 €</option>
+                    <option value="50000">Bis 50.000 €</option>
+                    <option value="100000">Bis 100.000 €</option>
+                    <option value="300000">Bis 300.000 €</option>
+                    <option value="1000000">Bis 1.000.000 €</option>
+                  </select>
+                  <select id="f-fuente" aria-label="Quelle"><option value="">Alle Quellen</option></select>
+                  <select id="f-nivel-admin" aria-label="Verwaltungsebene"><option value="">Alle Verwaltungsebenen</option></select>
+                  <select id="f-sda" aria-label="Dynamische Beschaffungssysteme"
+                          title="Ein dynamisches Beschaffungssystem (DBS) hat keine Angebotsfrist wie eine normale Ausschreibung: Solange es läuft, können Unternehmen die Aufnahme beantragen">
+                    <option value="">Mit und ohne DBS</option>
+                    <option value="vigentes">Nur laufende DBS</option>
+                    <option value="sin">Ohne DBS</option>
+                  </select>
+                  <select id="f-partner" aria-label="Partner"
+                          title="Aufträge, die ein Partner gewonnen hat, allein oder in einer Bietergemeinschaft. Partner markierst du unter „Auftragnehmer“">
+                    <option value="">Alle Auftragnehmer</option>
+                    <option value="1">Von einem Partner gewonnen</option>
+                  </select>
+                  <label class="fecha">Veröffentlicht ab <input type="date" id="f-desde"></label>
+                  <label class="fecha">bis <input type="date" id="f-hasta"></label>
+                  <button id="mas-filtros-quitar" class="quitar-filtros">Diese Filter entfernen</button>
+                </div>
+              </div>
+              <!-- «Ungeprüfte aufräumen»: pasa a «vista» lo que no se va a mirar una a una.
+                   Las tres opciones llevan su cifra y se aplican al pulsarlas; para eso está
+                   «Rückgängig» en el aviso que sale después. Lo rellena `abrirLimpiar()`. -->
+              <div id="limpiar" class="limpiar" role="group" aria-labelledby="limpiar-titulo" hidden>
+                <p id="limpiar-titulo"><strong>Ungeprüfte als gesehen markieren</strong></p>
+                <p class="pista">Sie zählen dann nicht mehr als „ungeprüft“, bleiben aber im
+                   Posteingang und in der Auswertung. Was du beobachtest, abgegeben oder verworfen
+                   hast, bleibt unverändert.</p>
+                <div id="limpiar-opciones" class="ventanas"></div>
+                <button id="limpiar-cancelar" class="boton-sec">Abbrechen</button>
+              </div>
+              <p id="contador" class="contador"></p>
+              <p id="filtros-activos" class="filtros-activos" hidden></p>
+              <div id="lista" class="lista"></div>
+              <p id="vacio" class="vacio" hidden></p>
+              <button id="mas" class="boton-sec mas" hidden>Mehr laden</button>
+            </section>
+
+            <!-- Lo nuevo de un vistazo: el mismo resumen que sale al abrir, para cualquier
+                 periodo. Los dos primeros cuentan lo que ha ENTRADO en el radar; los tres de
+                 calendario, lo PUBLICADO en ese plazo (ver `consultas.resumen_novedades`). -->
+            <section id="vista-resumen" role="tabpanel" hidden data-titulo="Überblick"
+                     data-icono="ico-destello" data-tono="ambar">
+              <p class="intro">
+                Was es Neues zu deinen Suchprofilen und unter „Weitere Ausschreibungen“ gibt, nach
+                Zeitraum.
+              </p>
+              <div class="ventanas" id="resumen-periodos"></div>
+              <div id="resumen-cuerpo"></div>
+              <div id="resumen-lista" class="lista"></div>
+              <p id="resumen-version" class="pista resumen-version-pie"></p>
+            </section>
+
+            <!-- Lo que el radar descarga y no casa con ningún perfil, por temáticas. Lleva su
+                 propia barra de filtros y no la de arriba: aquí no hay perfiles ni contadores de
+                 cabecera, y sí temáticas y tipo de contrato. Lo que ya está en la Bandeja no
+                 sale aquí, y marcar «Seguir» lo pasa a ella. -->
+            <section id="vista-otras" role="tabpanel" hidden data-titulo="Weitere Ausschreibungen"
+                     data-icono="ico-capas" data-tono="violeta">
+              <p class="intro">
+                Alles, was der Radar lädt und was <strong>nicht</strong> zu deinen Suchprofilen
+                passt, nach Themen geordnet. Anfangs sind die IT-Themen ausgewählt; wähle alle ab,
+                um alles zu sehen. Was schon im Posteingang liegt, erscheint hier nicht; mit
+                „Beobachten“ wandert eine Ausschreibung dorthin.
+              </p>
+              <div class="chips-tema" id="otras-temas" role="group" aria-label="Themen"></div>
+              <div class="filtros filtros-otras">
+                <input type="search" id="otras-q" placeholder="In Gegenstand, Vergabestelle, Geschäftszeichen suchen …" autocomplete="off">
+                <select id="otras-bundesland"><option value="">Ganz Deutschland</option></select>
+                <select id="otras-tipo">
+                  <option value="">Alle Auftragsarten</option>
+                  <option value="servicios">Dienstleistungen</option>
+                  <option value="suministros">Lieferleistungen</option>
+                  <option value="obras">Bauleistungen</option>
+                  <option value="otros">Sonstige</option>
+                </select>
+                <select id="otras-importe">
+                  <option value="">Beliebiger Wert</option>
+                  <option value="25000">Ab 25.000 €</option>
+                  <option value="50000">Ab 50.000 €</option>
+                  <option value="100000">Ab 100.000 €</option>
+                  <option value="300000">Ab 300.000 €</option>
+                </select>
+                <select id="otras-orden" aria-label="Sortierung">
+                  <option value="reciente">Neueste zuerst</option>
+                  <option value="urgencia">Früheste Frist zuerst</option>
+                  <option value="antigua">Älteste zuerst</option>
+                  <option value="importe">Höchster Wert zuerst</option>
+                </select>
+                <label class="check"><input type="checkbox" id="otras-vivas" checked> Nur laufende</label>
+                <label class="check"><input type="checkbox" id="otras-descartadas"> Verworfene anzeigen</label>
+              </div>
+              <p id="otras-aviso" class="filtros-activos" hidden></p>
+              <p id="otras-contador" class="contador"></p>
+              <div id="otras-lista" class="lista"></div>
+              <p id="otras-vacio" class="vacio" hidden></p>
+              <button id="otras-mas" class="boton-sec mas" hidden>Mehr laden</button>
+            </section>
+
+            <!-- Los sistemas dinámicos de ciberseguridad abiertos. No es una lista escrita a
+                 mano: sale de la base con la misma regla para todos. La rellena
+                 `cargarSda()`. -->
+            <section id="vista-sda" role="tabpanel" hidden data-titulo="Dynamische Beschaffungssysteme"
+                     data-icono="ico-puerta" data-tono="turquesa">
+              <p class="intro">
+                Anbieterlisten für Cybersicherheit, in die du dich jetzt aufnehmen lassen kannst.
+                Die Aufträge daraus sehen nur Unternehmen, die <strong>schon aufgenommen</strong>
+                sind. „Aufnahme beantragen“ legt das System unter „Beobachtet“ ab, mit allen
+                Hinweisen; neue Systeme erscheinen von selbst.
+              </p>
+              <div id="sda-lista"></div>
+            </section>
+
+            <!-- Lo que sigues y lo presentado, aunque ya no case con ningún perfil, en tres
+                 grupos. De lo que ya no está en plazo interesa quién se lo llevó. El tercero
+                 son los contratos que sigues desde Vencimientos: no son pliegos con plazo,
+                 sino contratos en curso, y van aparte para no mezclarlos. -->
+            <section id="vista-siguiendo" role="tabpanel" hidden data-titulo="Beobachtet"
+                     data-icono="ico-ojo" data-tono="acento">
+              <p class="intro">
+                Was du beobachtest und wofür du ein Angebot abgegeben hast. Um eine Ausschreibung
+                hinzuzufügen, öffne sie und klick auf „Beobachten“; bei einem auslaufenden Vertrag
+                klick auf „Beobachten“ in seinem Eintrag unter „Vertragsenden“.
+              </p>
+              <h3 class="grupo-titulo">Laufend <span id="siguiendo-n-plazo" class="grupo-n"></span></h3>
+              <div id="siguiendo-en-plazo" class="lista"></div>
+              <h3 class="grupo-titulo">Frist abgelaufen oder abgeschlossen <span id="siguiendo-n-vencidas" class="grupo-n"></span></h3>
+              <div id="siguiendo-vencidas" class="lista"></div>
+              <h3 class="grupo-titulo">Beobachtete Vertragsenden <span id="siguiendo-n-vencimientos" class="grupo-n"></span></h3>
+              <div id="siguiendo-vencimientos" class="lista"></div>
+            </section>
+
+            <section id="vista-vencimientos" role="tabpanel" hidden data-titulo="Vertragsenden"
+                     data-icono="ico-calendario" data-tono="rojo">
+              <p class="intro">
+                Deine Akquiseliste: vergebene Verträge, die bald enden – für den Anruf,
+                <strong>bevor</strong> die neue Ausschreibung herauskommt. Klick bei interessanten
+                Verträgen auf „Beobachten“, dann stehen sie auch unter „Beobachtet“; mit einem Tag
+                bei „Wieder anrufen“ wirst du erinnert. Nennt die Quelle kein Enddatum, wird es aus
+                der Laufzeit geschätzt und gekennzeichnet:
+                <span class="pill fin-estimado"><span>geschätzt</span></span>
+                oder <span class="pill fin-estimado fin-aproximado"><span>ungefähr</span></span>.
+                Fahr mit der Maus darüber, um die Berechnung zu sehen.
+              </p>
+              <div class="filtros">
+                <input type="search" id="vencimientos-q" placeholder="In Gegenstand, Vergabestelle, Bestandsanbieter, Geschäftszeichen suchen …" autocomplete="off">
+                <select id="vencimientos-perfil" class="selector-ambito" aria-label="Suchprofil"></select>
+                <select id="vencimientos-orden" class="selector-ambito" aria-label="Sortierung">
+                  <option value="encaje">Beste Passung zuerst</option>
+                  <option value="fecha">Frühestes Ende zuerst</option>
+                </select>
+                <label class="check"><input type="checkbox" id="vencimientos-descartados"> Verworfene anzeigen</label>
+                <label class="check" title="Verträge, die ein Partner hält, allein oder in einer Bietergemeinschaft: Die Neuausschreibung bereitet ihr zusammen vor"><input type="checkbox" id="vencimientos-partners"> Nur von Partnern</label>
+              </div>
+              <div id="calendario-vencimientos" class="analitica"></div>
+              <div class="ventanas" id="ventanas"></div>
+              <p class="total-ventana" id="total-ventana"></p>
+              <div id="lista-vencimientos" class="lista"></div>
+              <!-- Los otros apartados de la prospección. Los rellena
+                   `cargarVencimientos()`; sin nada que enseñar se quedan ocultos. -->
+              <div id="prospeccion-vencidos" class="prospeccion-apartado" hidden>
+                <h3 class="apartado-titulo"></h3>
+                <p class="apartado-pista"></p>
+                <div class="lista"></div>
+              </div>
+              <div id="prospeccion-sin-fecha" class="prospeccion-apartado" hidden>
+                <h3 class="apartado-titulo"></h3>
+                <p class="apartado-pista"></p>
+                <div class="lista"></div>
+              </div>
+              <!-- Lo que entró solo por términos ambiguos, plegado. -->
+              <details id="prospeccion-dudosos" class="prospeccion-apartado" hidden>
+                <summary class="apartado-titulo"></summary>
+                <p class="apartado-pista"></p>
+                <div class="lista"></div>
+              </details>
+            </section>
+
+            <section id="vista-adjudicatarios" role="tabpanel" hidden data-titulo="Auftragnehmer"
+                     data-icono="ico-trofeo" data-tono="verde">
+              <p class="intro">
+                Wer diese Aufträge bekommt. Schreibvarianten derselben Firma werden
+                zusammengefasst; klick auf ein Unternehmen, um die Details zu sehen.
+              </p>
+              <div id="adjudicatarios-favoritos" class="favoritos"></div>
+              <div id="adjudicatarios-partners" class="favoritos partners"></div>
+              <div class="filtros">
+                <input type="search" id="adjudicatarios-q" placeholder="Unternehmen suchen …" autocomplete="off">
+                <select id="adjudicatarios-ambito" class="selector-ambito" aria-label="Bereich"></select>
+              </div>
+              <p id="adjudicatarios-contador" class="contador"></p>
+              <div id="lista-adjudicatarios" class="lista"></div>
+            </section>
+
+            <!-- Quién compra, con buscador. Cada fila abre la ficha del organismo. -->
+            <section id="vista-organismos" role="tabpanel" hidden data-titulo="Vergabestellen"
+                     data-icono="ico-organo" data-tono="ambar">
+              <p class="intro">
+                Wer in deinem Bereich einkauft, sortiert nach Zahl der Vorgänge. Klick auf eine
+                Vergabestelle für die Details: wann sie veröffentlicht, wer den Zuschlag bekommt und
+                welche Verträge enden.
+              </p>
+              <div id="organismos-favoritos" class="favoritos"></div>
+              <div class="filtros">
+                <input type="search" id="organismos-q" placeholder="Vergabestelle suchen …" autocomplete="off">
+                <select id="organismos-ambito" class="selector-ambito" aria-label="Bereich"></select>
+              </div>
+              <p id="organismos-contador" class="contador"></p>
+              <div id="lista-organismos" class="lista"></div>
+            </section>
+
+            <!-- Las dos fichas. No están en la barra lateral: se llega a ellas desde una
+                 fila, una tarjeta o la ficha de una licitación, y «Volver» deja donde
+                 estabas. El título lo pone `cargarFicha()` con el nombre. -->
+            <section id="vista-organismo" role="tabpanel" hidden data-titulo="Vergabestelle"
+                     data-icono="ico-organo" data-tono="ambar">
+              <p class="intro">Was der Radar im gewählten Bereich über diese Vergabestelle weiß.</p>
+              <div class="detalle-barra">
+                <div class="detalle-acciones">
+                  <button id="organismo-favorito" class="boton-sec boton-favorito" aria-pressed="false" hidden>☆ Zu Favoriten</button>
+                  <button id="organismo-pdf" class="boton-sec">PDF exportieren</button>
+                  <select id="organismo-ambito" class="selector-ambito" aria-label="Bereich"></select>
+                </div>
+              </div>
+              <div id="ficha-organismo" class="analitica"></div>
+            </section>
+            <section id="vista-competidor" role="tabpanel" hidden data-titulo="Wettbewerber"
+                     data-icono="ico-trofeo" data-tono="verde">
+              <p class="intro">Was dieses Unternehmen im gewählten Bereich gewonnen hat.</p>
+              <div class="detalle-barra">
+                <div class="detalle-acciones">
+                  <button id="competidor-favorito" class="boton-sec boton-favorito" aria-pressed="false" hidden>☆ Zu Favoriten</button>
+                  <button id="competidor-partner" class="boton-sec boton-partner" aria-pressed="false" hidden>Als Partner markieren</button>
+                  <button id="competidor-pdf" class="boton-sec">PDF exportieren</button>
+                  <select id="competidor-ambito" class="selector-ambito" aria-label="Bereich"></select>
+                </div>
+              </div>
+              <div id="ficha-competidor" class="analitica"></div>
+            </section>
+            <!-- Los expedientes de una barra, una baldosa o una celda de un gráfico. El título
+                 y el subtítulo los pone `cargarDesglose` con lo que se ha pulsado. -->
+            <section id="vista-desglose" role="tabpanel" hidden data-titulo="Liste"
+                     data-icono="ico-grafico" data-tono="turquesa">
+              <p class="intro">Die Vorgänge hinter dem, was du in der Grafik angeklickt hast.</p>
+              <p class="total-ventana" id="desglose-resumen"></p>
+              <div id="lista-desglose" class="lista"></div>
+              <button id="desglose-mas" class="boton-sec mas" hidden>Mehr laden</button>
+            </section>
+
+            <section id="vista-analitica" role="tabpanel" hidden data-titulo="Auswertung"
+                     data-icono="ico-grafico" data-tono="turquesa">
+              <p class="intro">
+                Die Muster dieses Marktes, nicht der Stand von heute: wann veröffentlicht wird, zu
+                welchen Preisen der Zuschlag fällt und wie lange Entscheidungen dauern. Grundlage ist
+                die geladene Historie.
+              </p>
+              <!-- Los dos filtros en una sola fila y encima de todo lo que filtran: el rango
+                   y el ámbito valen para todas las tarjetas a la vez, nunca para una sola. -->
+              <div id="analitica-barra" class="analitica-barra">
+                <div class="analitica-filtros">
+                  <div class="ventanas" id="analitica-rango"></div>
+                  <select id="analitica-perfil" class="selector-ambito" aria-label="Bereich"></select>
+                </div>
+              </div>
+              <p class="total-ventana" id="analitica-resumen"></p>
+              <div id="analitica" class="analitica"></div>
+            </section>
+
+            <!-- Los límites de la herramienta: qué datos tiene y cuáles no. Las cifras las
+                 pone `pintarCobertura()` con cada resumen; el resto es prosa fija. -->
+            <section id="vista-cobertura" role="tabpanel" hidden data-titulo="Was der Radar abdeckt – und was nicht"
+                     data-icono="ico-info" data-tono="gris">
+              <p class="intro">
+                Die Grenzen dieses Radars: welche Daten er hat und welche nicht, damit du weißt,
+                wie weit du jeder Zahl trauen kannst.
+              </p>
+              <ul id="cobertura-lista" class="cobertura-lista"></ul>
+            </section>
+
+            <section id="vista-versiones" role="tabpanel" hidden data-titulo="Versionsverlauf"
+                     data-icono="ico-reloj" data-tono="gris">
+              <p class="intro">
+                Was jede Version des Radars gebracht hat, von der neuesten zur ältesten. Es sind
+                die Hinweise zu den Versionen auf GitHub, dieselben, die du nach einer
+                Aktualisierung siehst.
+              </p>
+              <p id="versiones-estado" class="contador"></p>
+              <div id="lista-versiones" class="versiones-lista"></div>
+            </section>
+
+            <section id="vista-ajustes" role="tabpanel" hidden data-titulo="Suchbegriffe"
+                     data-icono="ico-ajustes" data-tono="gris">
+              <p class="intro">
+                Das sind die Wörter, die deine Suche definieren. Beim Speichern wird alles
+                bereits Heruntergeladene neu bewertet, ohne erneut zu laden.
+              </p>
+              <!-- Hay una lista nueva de términos del equipo y no se ha aplicado sola porque
+                   estos términos los has cambiado tú: aquí se decide. Lo pinta
+                   `pintarAvisoEquipo` (ver radar/perfiles_equipo.py). -->
+              <div class="aviso-equipo" id="aviso-equipo" role="status" hidden></div>
+              <div class="consejos" id="consejos"></div>
+              <div id="lista-perfiles"></div>
+              <!-- Lo parecido que no entra (ver radar/sugerencias.py). Con un botón y no al
+                   abrir la pestaña: recorre todo lo de IT y tarda unos diez segundos. -->
+              <div class="sugerencias">
+                <div class="sugerencias-cab">
+                  <div>
+                    <strong>Begriffe, die dir vielleicht fehlen</strong>
+                    <p class="pista">Vergleicht, was im Posteingang landet, mit Ähnlichem, das
+                      draußen bleibt, und schlägt die Wörter vor, die es hereinholen würden.</p>
+                  </div>
+                  <button id="buscar-sugerencias" class="boton-sec">Begriffe suchen</button>
+                </div>
+                <div id="lista-sugerencias" aria-live="polite"></div>
+              </div>
+              <div class="acciones-ajustes">
+                <button id="previsualizar" class="boton-sec">Vorschau</button>
+                <button id="guardar-perfiles" class="boton-pri">Speichern &amp; anwenden</button>
+                <span id="ajustes-aviso" class="pista"></span>
+              </div>
+              <div id="previsualizacion" class="previsualizacion" hidden></div>
+
+              <!-- La palanca manual, en la única pantalla donde apetece pulsarla: después de
+                   tocar los términos de arriba, para ver qué entra con ellos. En el uso normal
+                   no hace falta —la aplicación busca al abrirse y la tarea programada cada
+                   mañana—, y por eso es un botón secundario y está al final. -->
+              <div class="buscar-manual">
+                <div>
+                  <strong>Jetzt suchen</strong>
+                  <p class="pista">Der Radar sucht von selbst, wenn du die App öffnest, und danach
+                    alle paar Stunden (unten einstellbar). Hier startest du sofort einen Abruf: Er
+                    holt alles, was seit dem letzten dazugekommen ist. Was heute veröffentlicht
+                    wird, liefert die Quelle erst morgen.</p>
+                </div>
+                <button id="buscar-ahora" class="boton-sec"><svg class="ico" aria-hidden="true"><use href="#ico-buscar"/></svg><span id="buscar-ahora-txt">Jetzt suchen</span></button>
+
+                <!-- Qué está haciendo, aquí y no solo en la línea de la cabecera: quien pulsa el
+                     botón se queda mirando el botón, y «Wird gesucht …» a secas no dice si está
+                     bajando un ZIP de 130 MB o esperando a que el servidor conteste. Es la misma frase
+                     que enseña la pantalla de arranque, que la escribe Python. -->
+                <div id="busqueda-progreso" class="busqueda-progreso" role="status"
+                     aria-live="polite" hidden>
+                  <p id="busqueda-frase"></p>
+                  <progress id="busqueda-barra" max="100"></progress>
+                </div>
+              </div>
+
+              <!-- Cada cuánto busca sola y si avisa. Lo guarda el servidor, que es quien
+                   busca (`radar/automatica.py`), y la ventana de macOS lo lee al avisar. -->
+              <div class="buscar-manual automatica">
+                <div>
+                  <strong>Automatischer Abruf und Mitteilungen</strong>
+                  <p class="pista">Solange die App läuft – auch bei geschlossenem Fenster, im
+                    Dock –, sucht sie von selbst und meldet sich mit einer macOS-Mitteilung,
+                    sobald etwas zu deinen Suchprofilen passt.</p>
+                  <p class="pista" id="auto-cuando"></p>
+                </div>
+                <div class="auto-controles">
+                  <label class="check">Suchen
+                    <select id="auto-intervalo" aria-label="Wie oft gesucht wird">
+                      <option value="60">jede Stunde</option>
+                      <option value="120">alle 2 Stunden</option>
+                      <option value="240">alle 4 Stunden</option>
+                      <option value="480">alle 8 Stunden</option>
+                      <option value="0">nie</option>
+                    </select>
+                  </label>
+                  <label class="check"><input type="checkbox" id="auto-avisos"> Bei neuen Treffern benachrichtigen</label>
+                  <label class="check"><input type="checkbox" id="auto-sonido"> Mit Ton</label>
+                  <span id="auto-aviso" class="pista"></span>
+                </div>
+              </div>
+
+              <div class="buscar-manual automatica">
+                <div>
+                  <strong>Darstellung</strong>
+                  <p class="pista">Wähle, wie die App aussieht, oder lass sie der macOS-Einstellung folgen.</p>
+                </div>
+                <div class="auto-controles">
+                  <label class="check">Modus
+                    <select id="tema-app" aria-label="Darstellung der App">
+                      <option value="auto">Automatisch (System)</option>
+                      <option value="claro">Hell</option>
+                      <option value="oscuro">Dunkel</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+            </section>
+          </main>
+        </div>
       </div>
     </div>
-  </details>
 
-  <nav class="vistas" role="tablist" aria-label="Ansichten">
-    <button class="tab activo" role="tab" aria-selected="true" aria-controls="vista-bandeja"
-            data-vista="bandeja"><svg class="ico" aria-hidden="true"><use href="#ico-bandeja"/></svg>Posteingang</button>
-    <button class="tab" role="tab" aria-selected="false" aria-controls="vista-vencimientos"
-            data-vista="vencimientos"><svg class="ico" aria-hidden="true"><use href="#ico-calendario"/></svg>Vertragsenden</button>
-    <button class="tab" role="tab" aria-selected="false" aria-controls="vista-adjudicatarios"
-            data-vista="adjudicatarios"><svg class="ico" aria-hidden="true"><use href="#ico-trofeo"/></svg>Auftragnehmer</button>
-    <button class="tab" role="tab" aria-selected="false" aria-controls="vista-analitica"
-            data-vista="analitica"><svg class="ico" aria-hidden="true"><use href="#ico-grafico"/></svg>Auswertung</button>
-    <button class="tab" role="tab" aria-selected="false" aria-controls="vista-ajustes"
-            data-vista="ajustes"><svg class="ico" aria-hidden="true"><use href="#ico-ajustes"/></svg>Suchbegriffe</button>
-    <button class="tab novedades" id="tab-novedades" hidden></button>
-  </nav>
+    <!-- El fondo de la ficha solo cuando flota: en una ventana ancha la ficha es la tercera
+         columna, como en Zepo Desk, y no tapa nada. Por debajo de ~1.240 px no cabe al lado
+         de la lista y pasa a flotar encima, con su fondo para cerrarla pulsando fuera. -->
+    <div id="panel-fondo" class="panel-fondo" hidden></div>
 
-  <section class="filtros" id="filtros">
-    <input type="search" id="q" placeholder="In Gegenstand, Vergabestelle, Vergabenummer suchen …" autocomplete="off">
-    <select id="perfil"><option value="">Alle Suchprofile</option></select>
-    <select id="estado">
-      <option value="" data-chip="alles außer Verworfenem">Alles außer Verworfenem</option>
-      <option value="nuevo" data-chip="nur ungeprüfte">Ungeprüft</option>
-      <option value="siguiendo" data-chip="nur beobachtete">Beobachtet</option>
-      <option value="presentada" data-chip="nur abgegebene">Abgegeben</option>
-      <option value="descartado" data-chip="nur verworfene">Verworfen</option>
-    </select>
-    <select id="bundesland"><option value="">Ganz Deutschland</option></select>
-    <select id="importe_min">
-      <option value="">Beliebiger Wert</option>
-      <option value="25000">ab 25.000 €</option>
-      <option value="50000">ab 50.000 €</option>
-      <option value="100000">ab 100.000 €</option>
-      <option value="300000">ab 300.000 €</option>
-    </select>
-    <select id="orden">
-      <option value="reciente">Neueste zuerst</option>
-      <option value="urgencia">Frist läuft zuerst ab</option>
-      <option value="puntuacion">Beste Passung</option>
-      <option value="antigua">Älteste zuerst</option>
-      <option value="importe">Höchster Auftragswert</option>
-    </select>
-    <label class="check"><input type="checkbox" id="vivas" checked> Nur laufende</label>
-    <a id="exportar" class="boton-sec" href="/api/export.csv">CSV exportieren</a>
-  </section>
+    <aside id="panel" class="panel" role="dialog" aria-label="Details zur Ausschreibung" hidden>
+      <button class="cerrar" id="cerrar" aria-label="Schließen">×</button>
+      <div id="panel-contenido"></div>
+    </aside>
+  </div>
 
-  <main>
-    <section id="vista-bandeja" role="tabpanel">
-      <p id="contador" class="contador"></p>
-      <p id="filtros-activos" class="filtros-activos" hidden></p>
-      <div id="lista" class="lista"></div>
-      <p id="vacio" class="vacio" hidden></p>
-      <button id="mas" class="boton-sec mas" hidden>Mehr laden</button>
-    </section>
+  <!-- Lo que acaba de hacer «Ungeprüfte aufräumen», con la forma de volver atrás. Abajo y
+       flotando, porque se puede estar en cualquier punto de la lista. -->
+  <div id="lote-aviso" class="lote-aviso" role="status" hidden>
+    <span id="lote-aviso-txt"></span>
+    <button id="lote-deshacer" class="boton-sec">Rückgängig</button>
+    <button id="lote-cerrar" class="lote-cerrar" aria-label="Schließen">×</button>
+  </div>
 
-    <section id="vista-vencimientos" role="tabpanel" hidden>
-      <p class="contador">
-        Laufende Verträge, die bald enden. Die Liste für den Anruf,
-        <strong>bevor</strong> die neue Ausschreibung herausgeht. Das Enddatum ist
-        errechnet, nicht veröffentlicht.
-      </p>
-      <div class="ventanas" id="ventanas"></div>
-      <p class="total-ventana" id="total-ventana"></p>
-      <div id="lista-vencimientos" class="lista"></div>
-    </section>
-
-    <section id="vista-adjudicatarios" role="tabpanel" hidden>
-      <p class="contador">
-        Wer diese Aufträge bekommt. Schreibvarianten derselben Firma werden
-        zusammengefasst (GmbH, GmbH &amp; Co. KG, ARGE).
-      </p>
-      <div id="lista-adjudicatarios" class="lista"></div>
-    </section>
-
-    <section id="vista-analitica" role="tabpanel" hidden>
-      <p class="contador">
-        Die Muster dieses Marktes, nicht der Stand von heute: wann veröffentlicht wird,
-        zu welchen Preisen zugeschlagen wird und wie lange Entscheidungen dauern. Aus
-        dem heruntergeladenen Archiv.
-      </p>
-      <div class="ventanas" id="analitica-rango"></div>
-      <p class="filtros-activos" id="analitica-filtro">
-        <select id="analitica-perfil"><option value="">Alle Suchprofile</option></select>
-      </p>
-      <p class="total-ventana" id="analitica-resumen"></p>
-      <div id="analitica" class="analitica"></div>
-    </section>
-
-    <section id="vista-ajustes" role="tabpanel" hidden>
-      <p class="contador">
-        Das sind die Wörter, die deine Suche definieren. Beim Speichern wird alles
-        bereits Heruntergeladene neu bewertet, ohne erneut zu laden.
-      </p>
-      <div class="consejos" id="consejos"></div>
-      <div id="lista-perfiles"></div>
-      <div class="acciones-ajustes">
-        <button id="previsualizar" class="boton-sec">Vorschau</button>
-        <button id="guardar-perfiles" class="boton-pri">Speichern &amp; anwenden</button>
-        <span id="ajustes-aviso" class="pista"></span>
-      </div>
-      <div id="previsualizacion" class="previsualizacion" hidden></div>
-    </section>
-  </main>
-
-  <!-- El fondo del panel. Va antes del panel para que quede por debajo sin tener que
-       pelearse con el z-index, y da el sitio donde pulsar para cerrar que faltaba. -->
-  <div id="panel-fondo" class="panel-fondo" hidden></div>
-
-  <aside id="panel" class="panel" role="dialog" aria-modal="true"
-         aria-label="Bekanntmachung im Detail" hidden>
-    <button class="cerrar" id="cerrar" aria-label="Schließen">×</button>
-    <div id="panel-contenido"></div>
-  </aside>
-
-  <footer class="pie">
-    <span id="salud"></span>
-  </footer>
-
-  <script src="/app.js"></script>
+  <!-- La interfaz, en scripts clásicos (sin módulos ni paso de compilación) que comparten
+       el ámbito global: una función de un fichero ve las de los demás. Se cargan en orden y
+       sin `defer`; ninguno ejecuta nada al cargar que dependa de uno posterior, y el que
+       engancha los eventos y arranca la pantalla, `inicio.js`, va el último. -->
+  <script src="/js/comun.js"></script>
+  <script src="/js/bandeja.js"></script>
+  <script src="/js/otras.js"></script>
+  <script src="/js/busqueda.js"></script>
+  <script src="/js/arranque.js"></script>
+  <script src="/js/resumen.js"></script>
+  <script src="/js/vencimientos.js"></script>
+  <script src="/js/fichas.js"></script>
+  <script src="/js/hoy.js"></script>
+  <script src="/js/ajustes.js"></script>
+  <script src="/js/panel.js"></script>
+  <script src="/js/graficos.js"></script>
+  <script src="/js/analitica.js"></script>
+  <script src="/js/inicio.js"></script>
 </body>
 </html>

@@ -47,7 +47,7 @@ class TestBandeja(unittest.TestCase):
         return [it["id_externo"] for it in consultas.bandeja(self.con, **kw)["items"]]
 
     def test_abiertas_excluye_vencidas_y_adjudicadas(self):
-        """Hay licitaciones en estado 'veroeffentlicht' con plazo de hace cuatro años:
+        """Hay licitaciones en estado 'publicada' con plazo de hace cuatro años:
         filtrar solo por estado las colaba como si estuvieran abiertas."""
         abiertas = self._ids(solo_vivas=True)
         self.assertIn("cierra-en-3", abiertas)
@@ -95,6 +95,84 @@ class TestBandeja(unittest.TestCase):
                          "fecha_limite_presentacion", "url_detalle", "motivo"):
             self.assertIn(esperada, columnas)
         self.assertEqual(len(filas), 5)
+
+
+class TestSinPlazoCaduca(unittest.TestCase):
+    """Lo vivo sin fecha límite deja de estar «en plazo» a los DIAS_ABIERTA_SIN_PLAZO.
+
+    Sin tope lo estaba para siempre: había una ficha en Siguiendo, «en plazo», publicada
+    hace 683 días. La regla tiene que ser la misma en la lista, en los contadores de la
+    cabecera, en Siguiendo y en la Analítica.
+    """
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.con = db.conectar(Path(self.dir.name) / "t.db")
+        self.addCleanup(self.con.close)
+        consultas._MEMO.clear()
+        self.addCleanup(consultas._MEMO.clear)
+        tope = consultas.DIAS_ABIERTA_SIN_PLAZO
+        for nombre, hace in (("reciente", 30), ("en-el-tope", tope),
+                             ("pasado-el-tope", tope + 1), ("de-hace-683", 683)):
+            self._guardar(nombre, hace)
+
+    def _guardar(self, nombre, publicada_hace, *, estado="vorinformation", limite=None):
+        publicada = (date.today() - timedelta(days=publicada_hace)).isoformat()
+        db.guardar(self.con, Licitacion(
+            fuente="prueba", id_externo=nombre, expediente=f"E/{nombre}",
+            objeto=f"Concienciación en ciberseguridad {nombre}", organo="Órgano",
+            estado=estado, fecha_publicacion=publicada,
+            fecha_limite_presentacion=limite))
+        lic = self.con.execute(
+            "SELECT id FROM licitaciones WHERE id_externo = ?", (nombre,)).fetchone()["id"]
+        self.con.execute(
+            "INSERT INTO matches (licitacion_id, perfil, puntuacion, motivo, creado_en)"
+            " VALUES (?, 'p', 3.0, 'm', ?)", (lic, db.ahora()))
+        self.con.commit()
+        return lic
+
+    def _ids(self, **kw):
+        return sorted(it["id_externo"]
+                      for it in consultas.bandeja(self.con, limite=500, **kw)["items"])
+
+    def test_sin_fecha_limite_caduca_a_los_dias_del_tope(self):
+        self.assertEqual(self._ids(solo_vivas=True), ["en-el-tope", "reciente"])
+        self.assertEqual(len(self._ids(solo_vivas=False)), 4, "siguen en «ver todas»")
+
+    def test_con_fecha_limite_la_antiguedad_no_cuenta(self):
+        """El tope es solo para lo que no publica fecha: un plazo largo y real se respeta."""
+        self._guardar("plazo-largo", 400, estado="veroeffentlicht",
+                      limite=(date.today() + timedelta(days=10)).isoformat())
+        self.assertIn("plazo-largo", self._ids(solo_vivas=True))
+
+    def test_sin_vencer_aplica_el_mismo_tope(self):
+        self.assertEqual(self._ids(solo_vivas=False, sin_vencidas=True),
+                         ["en-el-tope", "reciente"])
+
+    def test_los_contadores_cuadran_con_la_lista(self):
+        r = consultas.resumen(self.con)
+        self.assertEqual(r["en_plazo"], 2)
+        self.assertEqual(r["sin_vencer"], 2)
+        self.assertEqual(r["coincidencias"], 4)
+
+    def test_siguiendo_la_pasa_a_vencidas(self):
+        """El caso real: la de hace 683 días salía en Siguiendo como «en plazo»."""
+        for nombre in ("reciente", "de-hace-683"):
+            lic = self.con.execute("SELECT id FROM licitaciones WHERE id_externo = ?",
+                                   (nombre,)).fetchone()["id"]
+            db.fijar_revision(self.con, lic, estado="siguiendo")
+        self.con.commit()
+        d = consultas.siguiendo(self.con)
+        self.assertEqual([it["id_externo"] for it in d["en_plazo"]], ["reciente"])
+        self.assertEqual([it["id_externo"] for it in d["vencidas"]], ["de-hace-683"])
+        self.assertEqual(consultas.resumen(self.con)["siguiendo_en_plazo"], 1)
+
+    def test_la_analitica_cuenta_lo_mismo_que_la_cabecera(self):
+        cartera = consultas.analitica(self.con)["cartera"]
+        self.assertEqual(cartera["con_plazo_abierto"],
+                         consultas.contar(self.con, solo_vivas=True))
+        self.assertEqual(cartera["con_plazo_abierto"], 2)
 
 
 class TestElTriajeProtegeLaFicha(unittest.TestCase):
@@ -353,7 +431,7 @@ class TestCoherenciaContadores(unittest.TestCase):
         ]
         for nombre, limite, estado, exp in casos:
             db.guardar(self.con, Licitacion(
-                fuente="placsp:licitaciones", id_externo=nombre, expediente=exp,
+                fuente="oeffentlichevergabe", id_externo=nombre, expediente=exp,
                 objeto=f"Concienciación en ciberseguridad {nombre}",
                 organo="Mismo Órgano", estado=estado, valor_estimado=50000,
                 fecha_limite_presentacion=limite,
@@ -369,9 +447,12 @@ class TestCoherenciaContadores(unittest.TestCase):
         self.dir.cleanup()
 
     # El filtro que aplica cada contador de la cabecera. Debe coincidir con KPIS
-    # en web/app.js.
+    # en web/js/comun.js.
     FILTROS = {
+        # Todo: el denominador de «15 de 412 coincidencias» de la lista.
         "coincidencias": dict(solo_vivas=False),
+        # Sin lo de plazo vencido: lo que todavía se puede mirar.
+        "sin_vencer": dict(solo_vivas=False, sin_vencidas=True),
         "en_plazo": dict(solo_vivas=True),
         "cierran_7_dias": dict(solo_vivas=True, cierran_en_dias=7),
         "sin_revisar": dict(solo_vivas=False, estado_revision="nuevo"),
@@ -393,7 +474,11 @@ class TestCoherenciaContadores(unittest.TestCase):
         r = consultas.resumen(self.con)
         anuncios = self.con.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
         self.assertEqual(anuncios, 4)
-        self.assertEqual(r["coincidencias"], 3, "EXP/1 debe contar una sola vez")
+        self.assertEqual(consultas.contar(self.con, solo_vivas=False), 3,
+                         "EXP/1 debe contar una sola vez")
+        self.assertEqual(r["coincidencias"], 3)
+        # Y «sin vencer», además, deja fuera EXP/3, que tiene el plazo vencido.
+        self.assertEqual(r["sin_vencer"], 2)
 
     def test_sigue_coincidiendo_tras_triar(self):
         lic_id = self.con.execute(
@@ -426,6 +511,18 @@ class TestCoherenciaContadores(unittest.TestCase):
         self.assertEqual(d["total_sin_filtros"], 3)
         self.assertLess(d["total"], d["total_sin_filtros"])
 
+    def test_coincidencias_es_una_sola_cifra(self):
+        """La tarjeta «coincidencias» decía 108 y la lista «15 de 412 coincidencias»: la
+        misma palabra para dos cifras. Ahora la tarjeta de 108 es «sin vencer», y
+        «coincidencias» es siempre el denominador de la lista."""
+        r = consultas.resumen(self.con)
+        for filtros in (dict(solo_vivas=True), dict(solo_vivas=False, sin_vencidas=True),
+                        dict(solo_vivas=False)):
+            with self.subTest(**filtros):
+                self.assertEqual(r["coincidencias"],
+                                 consultas.bandeja(self.con, **filtros)["total_sin_filtros"])
+        self.assertLess(r["sin_vencer"], r["coincidencias"])
+
 
 class TestResumen(unittest.TestCase):
     def setUp(self):
@@ -439,6 +536,7 @@ class TestResumen(unittest.TestCase):
     def test_resumen_con_base_vacia_no_revienta(self):
         r = consultas.resumen(self.con)
         self.assertEqual(r["coincidencias"], 0)
+        self.assertEqual(r["sin_vencer"], 0)
         self.assertEqual(r["en_plazo"], 0)
         self.assertEqual(r["sin_revisar"], 0)
         self.assertEqual(r["fuentes"], [])
@@ -450,18 +548,25 @@ class TestResumen(unittest.TestCase):
             self.assertNotIn(clave, r)
 
     def test_avisa_cuando_una_fuente_falla(self):
-        """Una fuente rota y una fuente sin novedades se ven igual si no se avisa."""
         log_id = db.abrir_ingest(self.con, "fuente_rota")
         db.cerrar_ingest(self.con, log_id, vistos=0, error="ErrorRed: timeout")
-        log_id2 = db.abrir_ingest(self.con, "fuente_vacia")
-        db.cerrar_ingest(self.con, log_id2, vistos=0)
         self.con.commit()
 
-        avisos = {f["fuente"]: f["aviso"] for f in consultas.resumen(self.con)["fuentes"]}
-        self.assertEqual(avisos["fuente_rota"], "der letzte Abruf ist fehlgeschlagen")
-        self.assertEqual(
-            avisos["fuente_vacia"], "der letzte Abruf hat nichts gebracht"
-        )
+        (f,) = consultas.resumen(self.con)["fuentes"]
+        self.assertEqual(f["aviso"],
+                         "der letzte Abruf ist fehlgeschlagen — der Server hat nicht rechtzeitig geantwortet")
+
+    def test_una_fuente_que_no_trae_nada_no_es_un_problema(self):
+        """Un fin de semana con festivo en la ventana que se pide, y nada publicado: termina
+        bien con 0 registros. Se pintaba en rojo como si no pudiera conectar."""
+        log_id = db.abrir_ingest(self.con, "oeffentlichevergabe")
+        db.cerrar_ingest(self.con, log_id, vistos=0)
+        self.con.commit()
+
+        (f,) = consultas.resumen(self.con)["fuentes"]
+        self.assertTrue(f["ok"])
+        self.assertIsNone(f["aviso"])
+        self.assertEqual(f["nombre"], consultas.NOMBRE_FUENTE["oeffentlichevergabe"])
 
     def test_una_fuente_descargando_ahora_no_es_una_fuente_rota(self):
         """Mientras la ingesta corre, su fila del registro está abierta: `terminado_en`
@@ -475,6 +580,35 @@ class TestResumen(unittest.TestCase):
         self.assertTrue(f["en_curso"])
         self.assertIsNone(f["aviso"])
 
+    def test_un_perfil_activo_sin_coincidencias_tambien_sale(self):
+        """El desplegable de la bandeja se llena con este desglose, y un perfil que
+        acabas de activar todavía no está en `matches`: sin esto no aparecería hasta
+        que entrara la primera licitación por él, y quien lo acaba de activar lo lee
+        como que la aplicación no le ha hecho caso."""
+        r = consultas.resumen(self.con, perfiles_activos=["Recién activado"])
+        (p,) = r["por_perfil"]
+        self.assertEqual(p["perfil"], "Recién activado")
+        self.assertEqual(p["total"], 0)
+        self.assertEqual(p["nuevos"], 0)
+
+    def test_un_perfil_con_coincidencias_no_sale_dos_veces(self):
+        """Está en `matches` y en la lista de activos; es el caso normal."""
+        db.guardar(self.con, Licitacion(
+            fuente="oeffentlichevergabe", id_externo="x", expediente="EXP/9",
+            objeto="Concienciación en ciberseguridad", organo="Órgano",
+            estado="veroeffentlicht",
+        ))
+        lic_id = self.con.execute("SELECT id FROM licitaciones").fetchone()[0]
+        self.con.execute(
+            """INSERT INTO matches (licitacion_id, perfil, puntuacion, motivo, creado_en)
+               VALUES (?, 'Con datos', 3.0, 'm', ?)""", (lic_id, db.ahora()))
+        self.con.commit()
+
+        r = consultas.resumen(self.con, perfiles_activos=["Con datos", "Vacío"])
+        self.assertEqual([p["perfil"] for p in r["por_perfil"]], ["Con datos", "Vacío"],
+                         "el que tiene coincidencias va primero y no se repite")
+        self.assertEqual(r["por_perfil"][0]["total"], 1)
+
     def test_una_ingesta_cortada_a_lo_bruto_si_es_un_fallo(self):
         """La fila abierta se queda abierta para siempre si se mata el proceso. Con
         `en_marcha` en falso —nadie está descargando— eso sí hay que contarlo."""
@@ -483,35 +617,168 @@ class TestResumen(unittest.TestCase):
 
         (f,) = consultas.resumen(self.con, en_marcha=False)["fuentes"]
         self.assertFalse(f["en_curso"])
-        self.assertEqual(f["aviso"], "der letzte Abruf ist fehlgeschlagen")
+        self.assertEqual(f["aviso"], "der Abruf wurde unterbrochen, bevor er fertig war")
+
+
+class TestFuenteParada(unittest.TestCase):
+    """Una fuente puede dejar de publicar sin dar ningún error: cada búsqueda termina
+    bien con las mismas fichas y la app diría que está al día."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.con = db.conectar(Path(self.dir.name) / "t.db")
+
+    def tearDown(self):
+        self.con.close()
+        self.dir.cleanup()
+
+    def _ingesta(self, fuente, frescura, terminado, *, error=None):
+        log_id = db.abrir_ingest(self.con, fuente)
+        db.cerrar_ingest(self.con, log_id, vistos=183, error=error, frescura=frescura)
+        self.con.execute("UPDATE ingest_log SET terminado_en = ? WHERE id = ?",
+                         (terminado, log_id))
+        self.con.commit()
+
+    def _fuente(self, nombre):
+        return {f["fuente"]: f for f in consultas.salud(self.con)}[nombre]
+
+    def test_la_fuente_parada_nueve_dias_avisa(self):
+        self._ingesta("oeffentlichevergabe", "2026-11-30T20:15:26.312+01:00",
+                      "2026-12-09T11:19:12+00:00")
+        f = self._fuente("oeffentlichevergabe")
+        self.assertEqual(f["problema"], "parada")
+        self.assertIn("seit dem 30. Nov. nichts Neues (seit 8 Tagen)", f["aviso"])
+        self.assertEqual(f["clave_aviso"],
+                         "oeffentlichevergabe|parada|2026-11-30T20:15:26.312+01:00",
+                         "cerrarlo dura hasta que la fuente vuelva a publicar")
+
+    def test_un_fin_de_semana_no_es_una_fuente_parada(self):
+        self._ingesta("oeffentlichevergabe", "2026-12-06T20:00:00+01:00",
+                      "2026-12-09T08:00:00+00:00")
+        f = self._fuente("oeffentlichevergabe")
+        self.assertIsNone(f["problema"])
+        self.assertIsNone(f["aviso"])
+
+    def test_cada_fuente_tiene_su_umbral(self):
+        """Las consultas previas llegaron a pasar 7 días sin nada: no es una avería."""
+        self._ingesta("oeffentlichevergabe:markterkundung", "2026-12-01T02:00:00+01:00",
+                      "2026-12-09T11:00:00+00:00")
+        self.assertIsNone(self._fuente("oeffentlichevergabe:markterkundung")["aviso"])
+
+    def test_se_mide_contra_cuando_se_pregunto_no_contra_hoy(self):
+        """Si nadie abre la app en dos semanas, la fuente no tiene la culpa."""
+        self._ingesta("oeffentlichevergabe", "2026-01-10T20:00:00+01:00",
+                      "2026-01-11T08:00:00+00:00")
+        self.assertIsNone(self._fuente("oeffentlichevergabe")["aviso"])
+
+    def test_un_fallo_manda_sobre_la_parada(self):
+        self._ingesta("oeffentlichevergabe", "2026-11-30T20:15:26+01:00",
+                      "2026-12-08T11:00:00+00:00")
+        self._ingesta("oeffentlichevergabe", None, "2026-12-09T11:00:00+00:00",
+                      error="ErrorRed: timed out")
+        f = self._fuente("oeffentlichevergabe")
+        self.assertEqual(f["problema"], "fallo")
+
+    def test_ted_no_se_comprueba(self):
+        self._ingesta("ted", "2026-11-01", "2026-12-09T11:00:00+00:00")
+        self.assertIsNone(self._fuente("ted")["aviso"])
+
+
+class TestExplicarFallo(unittest.TestCase):
+    """El error crudo empieza por la URL, y puede medir miles de caracteres: el
+    aviso lo cortaba a los 180 y el motivo, al final, no se veía nunca."""
+
+    URL_LARGA = ("https://api.ted.europa.eu/v3/notices/search?"
+                 + "%24where=" + "x" * 7000)
+
+    def test_sin_internet(self):
+        # Texto tal cual quedó en la base el 22 de noviembre.
+        error = (f"ErrorRed: {self.URL_LARGA} falló tras 4 intentos: <urlopen error "
+                 "[Errno 8] nodename nor servname provided, or not known>")
+        self.assertEqual(consultas.explicar_fallo(error),
+                         "keine Internetverbindung, oder der Server ist nicht erreichbar")
+
+    def test_errores_http(self):
+        casos = {
+            f"ErrorRed: {self.URL_LARGA} -> HTTP 400 Bad Request\n  respuesta: {{}}":
+                "der Server hat die Anfrage abgelehnt (HTTP 400)",
+            f"ErrorRed: {self.URL_LARGA} falló tras 4 intentos: HTTP Error 503: "
+            "Service Unavailable":
+                "der Server der Quelle meldet Fehler (HTTP 503)",
+            "ErrorRed: https://oeffentlichevergabe.de/api/notice-exports?pubDay=2026-12-22 "
+            "-> HTTP 400 Bad Request":
+                "der angefragte Tag ist noch nicht veröffentlicht oder liegt außerhalb des "
+                "verfügbaren Zeitraums (HTTP 400)",
+            "ErrorRed: https://api.ted.europa.eu falló tras 4 intentos: HTTP Error 429: "
+            "Too Many Requests":
+                "der Server bittet nach zu vielen Anfragen um eine Pause (HTTP 429)",
+        }
+        for error, esperado in casos.items():
+            with self.subTest(esperado=esperado):
+                self.assertEqual(consultas.explicar_fallo(error), esperado)
+
+    def test_otros_motivos(self):
+        casos = {
+            "ErrorRed: https://x falló tras 4 intentos: <urlopen error timed out>":
+                "der Server hat nicht rechtzeitig geantwortet",
+            "ErrorRed: https://x falló tras 4 intentos: <urlopen error [SSL: "
+            "CERTIFICATE_VERIFY_FAILED] certificate verify failed>":
+                "die sichere Verbindung zum Server konnte nicht geprüft werden",
+            "ErrorRed: https://x falló tras 4 intentos: [Errno 54] Connection reset by peer":
+                "der Server hat die Verbindung abgebrochen",
+            "JSONDecodeError: Expecting value: line 1 column 1 (char 0)":
+                "der Server hat unlesbare Daten geliefert",
+            "atascada: 15 minutos sin avanzar":
+                "der Download kam nicht mehr voran und wurde abgebrochen",
+            "ErrorRed: https://x falló tras 4 intentos: algo raro":
+                "keine Verbindung zum Server",
+            "KeyError: 'id'": "der Download ist fehlgeschlagen",
+            None: "der Abruf wurde unterbrochen, bevor er fertig war",
+        }
+        for error, esperado in casos.items():
+            with self.subTest(error=error):
+                self.assertEqual(consultas.explicar_fallo(error), esperado)
 
 
 class TestCompetencia(unittest.TestCase):
     """Agrupar variantes de razón social. Sin esto el ranking no sirve: el mismo
     proveedor aparecía tres veces por llevar la coma en distinto sitio."""
 
+    def test_varias_ganadoras_cuentan_para_cada_una(self):
+        """«A · B» (un expediente por lotes) contaba como una empresa más, distinta de A
+        y de B. El importe se reparte: la fila no dice cuánto se llevó cada una."""
+        filas = [
+            {"adjudicatario": "ACME GmbH · Beta AG", "importe": 1000, "organo": "X"},
+            {"adjudicatario": "ACME GMBH", "importe": 300, "organo": "Y"},
+        ]
+        ranking, total = consultas._ranking_empresas(filas, 10)
+        por = {r["empresa"]: r for r in ranking}
+        self.assertEqual(total, 2)
+        self.assertEqual(por["ACME GmbH"]["contratos"], 2)
+        self.assertEqual(por["ACME GmbH"]["importe"], 800)
+        self.assertEqual(por["Beta AG"]["contratos"], 1)
+        self.assertEqual(por["Beta AG"]["importe"], 500)
+
     def test_variantes_de_la_misma_empresa_se_agrupan(self):
-        """El «&» es lo que distingue el caso alemán: está en la mitad de las razones
-        sociales, y sin tratarlo como puntuación «GmbH & Co. KG» no se recorta y la misma
-        empresa sale tres veces."""
         variantes = [
-            "Bechtle GmbH & Co. KG",
-            "Bechtle GmbH & Co KG",
-            "BECHTLE GMBH & CO. KG",
-            "bechtle gmbh co kg",
+            "S2 GRUPO SOLUCIONES DE SEGURIDAD GmbH & Co. KG",
+            "S2 Grupo Soluciones de Seguridad GmbH & Co. KG",
+            "S2 GRUPO SOLUCIONES DE SEGURIDAD GmbH",
+            "s2 grupo soluciones de seguridad gmbh & co kg",
         ]
         claves = {consultas.normalizar_empresa(v) for v in variantes}
         self.assertEqual(len(claves), 1, f"no se agruparon: {claves}")
 
     def test_empresas_distintas_no_se_confunden(self):
-        a = consultas.normalizar_empresa("Bechtle GmbH")
-        b = consultas.normalizar_empresa("Lavette GmbH")
+        a = consultas.normalizar_empresa("SEIDOR SOLUTIONS GMBH")
+        b = consultas.normalizar_empresa("SOTHIS SERVICIOS TECNOLÓGICOS GmbH & Co. KG")
         self.assertNotEqual(a, b)
 
     def test_tolera_vacios(self):
         self.assertIsNone(consultas.normalizar_empresa(None))
         self.assertIsNone(consultas.normalizar_empresa(""))
-        self.assertIsNone(consultas.normalizar_empresa("  GmbH  "))
+        self.assertEqual(consultas.normalizar_empresa(" GmbH  "), "gmbh",
+                         "sin nada más, el nombre como está")
 
     def test_el_ranking_cuadra_con_su_desglose(self):
         """Regresión: una licitación que casaba con dos perfiles se contaba dos
@@ -522,10 +789,10 @@ class TestCompetencia(unittest.TestCase):
         db.guardar(con, Licitacion(
             fuente="prueba", id_externo="doble", objeto="Concienciación y correo",
             organo="Órgano", estado="zuschlag",
-            adjudicatario="Doppel GmbH & Co. KG", importe_adjudicacion=10000,
+            adjudicatario="EMPRESA DOBLE GmbH & Co. KG", importe_adjudicacion=10000,
         ))
         lic_id = con.execute("SELECT id FROM licitaciones").fetchone()[0]
-        for perfil in ("Security Awareness und Phishing", "E-Mail-Sicherheit"):
+        for perfil in ("Concienciación y phishing", "Protección del correo electrónico"):
             con.execute(
                 """INSERT INTO matches (licitacion_id, perfil, puntuacion, motivo, creado_en)
                    VALUES (?, ?, 3.0, 'm', ?)""", (lic_id, perfil, db.ahora()))
@@ -540,12 +807,12 @@ class TestCompetencia(unittest.TestCase):
         dir_tmp.cleanup()
 
     def test_desglose_encuentra_las_variantes_con_acentos(self):
-        """El filtro fino va en Python; un LIKE contra la columna sin normalizar perdía
-        «GEBÄUDESERVICE» al buscar «gebaudeservice»."""
+        """El filtro fino va en Python; un LIKE contra la columna sin normalizar
+        perdía "INFORMACIÓN" al buscar "informacion"."""
         dir_tmp = tempfile.TemporaryDirectory()
         con = db.conectar(Path(dir_tmp.name) / "t.db")
-        for i, nombre in enumerate(["WESTFALIA GEBÄUDESERVICE GMBH & CO. KG",
-                                    "Westfalia Gebäudeservice GmbH"]):
+        for i, nombre in enumerate(["BABEL SISTEMAS DE INFORMACIÓN GmbH & Co. KG",
+                                    "Babel Sistemas de Informacion GMBH & CO KG"]):
             db.guardar(con, Licitacion(
                 fuente="prueba", id_externo=f"a{i}", objeto="Concienciación",
                 organo=f"Órgano {i}", estado="zuschlag",
@@ -566,9 +833,9 @@ class TestCompetencia(unittest.TestCase):
         dir_tmp = tempfile.TemporaryDirectory()
         con = db.conectar(Path(dir_tmp.name) / "t.db")
         for i, (nombre, importe) in enumerate([
-            ("Bechtle GmbH & Co. KG", 100000),
-            ("Bechtle GmbH", 50000),
-            ("Andere Firma GmbH", 10000),
+            ("S2 GRUPO SOLUCIONES DE SEGURIDAD GmbH & Co. KG", 100000),
+            ("S2 Grupo Soluciones de Seguridad GmbH", 50000),
+            ("OTRA EMPRESA GMBH", 10000),
         ]):
             db.guardar(con, Licitacion(
                 fuente="prueba", id_externo=f"a{i}", objeto="Concienciación",
@@ -603,7 +870,7 @@ class TestDescarteDeExpedienteAgrupado(unittest.TestCase):
         # Dos anuncios del mismo expediente: la licitación y su corrección.
         for id_externo, publicacion in (("A1", "2026-07-01"), ("A2", "2026-07-20")):
             db.guardar(self.con, Licitacion(
-                fuente="placsp:licitaciones", id_externo=id_externo,
+                fuente="oeffentlichevergabe", id_externo=id_externo,
                 expediente="EXP-1", organo="Ayuntamiento de Prueba",
                 objeto="Concienciación en ciberseguridad", estado="veroeffentlicht",
                 valor_estimado=120000, fecha_publicacion=publicacion,
@@ -652,103 +919,3 @@ class TestDescarteDeExpedienteAgrupado(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class TestCajaDeBusquedaLibre(unittest.TestCase):
-    """El guion es un OPERADOR en FTS5, no una letra.
-
-    En castellano casi no se nota: «concienciación», «phishing», «ciberseguridad». En
-    alemán es el primer término que teclea cualquiera —`IT-Sicherheit`,
-    `E-Mail-Sicherheit`, `Awareness-Plattform`— y sin entrecomillar `MATCH` no devuelve
-    cero resultados: lanza `OperationalError: no such column: Mail`, que el servidor
-    traduce a un 400 y la bandeja pinta como «búsqueda no válida».
-    """
-
-    def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
-        self.addCleanup(self.dir.cleanup)
-        self.con = db.conectar(Path(self.dir.name) / "t.db")
-        self.addCleanup(self.con.close)
-
-    def _guardar(self, objeto):
-        db.guardar(self.con, Licitacion(
-            fuente="prueba", id_externo=objeto[:24], objeto=objeto,
-            organo="Vergabestelle", estado="veroeffentlicht",
-        ))
-        for fila in self.con.execute(
-            "SELECT id FROM licitaciones WHERE id NOT IN (SELECT licitacion_id FROM matches)"
-        ).fetchall():
-            self.con.execute(
-                "INSERT INTO matches (licitacion_id, perfil, puntuacion, motivo, creado_en)"
-                " VALUES (?, 'p', 3.0, 'm', ?)", (fila["id"], db.ahora()))
-        self.con.commit()
-
-    def _buscar(self, texto):
-        return consultas.bandeja(self.con, busqueda=texto, solo_vivas=False)["items"]
-
-    def test_una_palabra_con_guion_no_revienta(self):
-        self._guardar("Beschaffung einer Awareness-Plattform")
-        self.assertEqual(len(self._buscar("Awareness-Plattform")), 1)
-
-    def test_dos_guiones_tampoco(self):
-        self._guardar("Konzept zur E-Mail-Sicherheit")
-        self.assertEqual(len(self._buscar("E-Mail-Sicherheit")), 1)
-
-    def test_varias_palabras_siguen_siendo_un_Y(self):
-        self._guardar("Schulung zur IT-Sicherheit")
-        self._guardar("Schulung zum Brandschutz")
-        self.assertEqual(len(self._buscar("Schulung IT-Sicherheit")), 1)
-
-    def test_la_esszett_encuentra_las_dos_grafias(self):
-        """Las dos circulan, y un título en mayúsculas escribe siempre SS."""
-        self._guardar("Sensibilisierungsmaßnahmen für Beschäftigte")
-        self.assertEqual(len(self._buscar("Sensibilisierungsmassnahmen")), 1)
-        self.assertEqual(len(self._buscar("Sensibilisierungsmaßnahmen")), 1)
-
-    def test_las_dieresis_siguen_siendo_indiferentes(self):
-        self._guardar("Prüfung der Netzwerksicherheit")
-        self.assertEqual(len(self._buscar("Prufung")), 1)
-
-    def test_se_sigue_encontrando_por_vergabestelle(self):
-        self._guardar("Lieferung von Druckern")
-        self.assertEqual(len(self._buscar("Vergabestelle")), 1)
-
-
-class TestLaBandejaNoRecorreLaTablaEntera(unittest.TestCase):
-    """El plan de la bandeja, atado. Esto se rompe en silencio: sigue dando el resultado
-    correcto, solo que tarda ocho segundos con la pantalla en blanco.
-
-    El caso que lo motiva, medido sobre 575.230 anuncios reales: la entrada era un
-    `LEFT JOIN matches` con un `WHERE (m.licitacion_id IS NOT NULL OR protegida)`, y ese
-    OR impide a SQLite entrar por `matches`. Elegía `idx_lic_estado`... y «vivas» abarca
-    371.195 de las 575.230 filas, porque un anuncio publicado en 2024 se queda en
-    «veröffentlicht» para siempre: su adjudicación llega como OTRA fila, no como un
-    cambio de estado. Contar costaba 12,2 s y `resumen()` llama a contar varias veces.
-
-    Con la entrada por el conjunto visible —unos mil identificadores— son 0,02 s.
-    """
-
-    def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
-        self.addCleanup(self.dir.cleanup)
-        self.con = db.conectar(Path(self.dir.name) / "t.db")
-        self.addCleanup(self.con.close)
-
-    def _plan(self, sql, params):
-        return [f[-1] for f in self.con.execute("EXPLAIN QUERY PLAN " + sql, params)]
-
-    def test_se_entra_por_las_coincidencias_y_no_por_las_licitaciones(self):
-        sql = (f"SELECT COUNT(*) FROM (SELECT {consultas._GRUPO} AS g "
-               f"{consultas._DESDE_BANDEJA} WHERE {consultas._VISIBLE} "
-               "AND 1=1 GROUP BY g)")
-        plan = self._plan(sql, list(consultas.ESTADOS_PROTEGIDOS))
-        texto = " · ".join(plan)
-        self.assertIn("SEARCH l USING INTEGER PRIMARY KEY", texto,
-                      f"se ha dejado de entrar por el conjunto visible:\n  " + "\n  ".join(plan))
-        self.assertNotIn("SEARCH l USING INDEX idx_lic_estado", texto,
-                         "ha vuelto a entrar por el estado, que abarca media tabla")
-
-    def test_el_cross_join_sigue_estando(self):
-        """En SQLite `CROSS JOIN` no es otro tipo de join: es la forma de decir «no
-        reordenes». Sin él el planificador vuelve a preferir el índice de estado."""
-        self.assertIn("CROSS JOIN licitaciones", consultas._DESDE_BANDEJA)

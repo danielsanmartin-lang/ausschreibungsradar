@@ -22,6 +22,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import plistlib
+import re
 import shutil
 import sys
 import tempfile
@@ -29,7 +30,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from radar import __version__, actualizacion
+from radar import __version__, actualizacion, rutas
 
 RAIZ = Path(__file__).resolve().parent.parent
 
@@ -68,6 +69,15 @@ class TestLaVersionNoSePuedeSeparar(unittest.TestCase):
             plist = plistlib.loads((contents / "Info.plist").read_bytes())
         self.assertEqual(plist["CFBundleShortVersionString"], __version__)
         self.assertEqual(plist["CFBundleVersion"], __version__)
+
+    def test_la_app_declara_que_esta_en_aleman(self):
+        """Si no, los paneles del sistema («Sichern unter») salen en inglés."""
+        with tempfile.TemporaryDirectory() as tmp:
+            contents = Path(tmp)
+            self.constructor.escribir_plist(contents, __version__)
+            plist = plistlib.loads((contents / "Info.plist").read_bytes())
+        self.assertEqual(plist["CFBundleDevelopmentRegion"], "de")
+        self.assertEqual(plist["CFBundleLocalizations"], ["de"])
 
     def test_el_plist_trae_lo_que_hace_falta_para_arrancar(self):
         """Cuatro claves que, si faltan, fallan de formas que no se parecen a su causa.
@@ -152,11 +162,65 @@ class TestLasPiezasEstan(unittest.TestCase):
     def test_hay_binario_prefabricado_para_quien_no_tenga_las_herramientas(self):
         """Es la única manera de que un compañero sin las Command Line Tools pueda
         usar la app: el zipball de la release solo lleva fuentes."""
-        binario = RAIZ / "macos" / "prefabricado" / "radar"
+        constructor = cargar_constructor()
+        binario = constructor.PREFABRICADO / constructor.EJECUTABLE
         if not binario.exists():
             self.skipTest("todavía no se ha prefabricado (se hace al publicar)")
         self.assertGreater(binario.stat().st_size, 50_000,
                            "un binario de 150 KB no puede pesar tan poco")
+
+
+class TestLaVentanaYPythonHablanDeLoMismo(unittest.TestCase):
+    """`Radar.swift` no puede importar las constantes de Python: las repite.
+
+    Si se separan no hay ningún error, solo cosas que no pasan: la ventana espera a un
+    servidor en otro puerto, o rechaza la versión nueva porque la busca en otra carpeta.
+    """
+
+    def setUp(self):
+        self.swift = (RAIZ / "macos" / "Radar.swift").read_text(encoding="utf-8")
+
+    def test_el_puerto(self):
+        cli = (RAIZ / "radar.py").read_text(encoding="utf-8")
+        puerto = re.search(r"static let puerto = (\d+)", self.swift).group(1)
+        self.assertIn(f'"--puerto", type=int, default={puerto}', cli)
+
+    def test_la_carpeta_de_datos_y_su_variable_de_entorno(self):
+        self.assertIn(f'.appendingPathComponent("{rutas.NOMBRE_APP}").path', self.swift)
+        self.assertIn(f'environment["{rutas.VAR_ENTORNO}"]', self.swift)
+
+    def test_el_bundle_y_su_identificador(self):
+        constructor = cargar_constructor()
+        self.assertEqual(constructor.IDENTIFICADOR, actualizacion.IDENTIFICADOR_APP)
+        self.assertIn(f'appendingPathComponent("{constructor.DESTINO.name}")', self.swift)
+
+
+class TestLaListaDelEquipoEsOpcional(unittest.TestCase):
+    """Solo existe cuando alguien la ha compartido con `radar.py compartir-perfiles`."""
+
+    def montar(self, raiz: Path, faltan: tuple) -> list:
+        constructor = cargar_constructor()
+        for rel in constructor.DENTRO_DEL_BUNDLE:
+            if rel not in faltan:
+                (raiz / rel).parent.mkdir(parents=True, exist_ok=True)
+                (raiz / rel).write_text("", encoding="utf-8")
+        with mock.patch.object(constructor, "RAIZ", raiz):
+            return constructor.copiar_el_programa(raiz / "Resources")
+
+    def test_sin_ella_la_app_se_monta_igual(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            metidos = self.montar(Path(tmp), ("config/suchprofile.team.json",))
+        self.assertNotIn("config/suchprofile.team.json", metidos)
+        self.assertIn("config/suchprofile.beispiel.json", metidos)
+
+    def test_y_si_esta_viaja_dentro(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIn("config/suchprofile.team.json", self.montar(Path(tmp), ()))
+
+    def test_lo_demas_no_puede_faltar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit):
+                self.montar(Path(tmp), ("config/suchprofile.beispiel.json",))
 
 
 class TestElCompiladorSeComprueboEjecutandolo(unittest.TestCase):
