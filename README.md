@@ -8,6 +8,12 @@ welche Verträge bald enden und wann neu ausgeschrieben wird.
 Es hängt an keinem CRM und an keinen fremden Notizen. Alles lebt in diesem Ordner, ohne
 Konto, ohne Schlüssel und ohne Abhängigkeiten außer Python.
 
+![Auswertung im dunklen Modus: Kernaussagen, medianer Auftragswert, Veröffentlichungen im Jahresverlauf und auslaufende Verträge](docs/bilder/auswertung.png)
+
+| Posteingang: was zu deinen Suchbegriffen passt | Vertragsenden: wen du anrufen kannst, bevor neu ausgeschrieben wird |
+|---|---|
+| ![Posteingang mit Zählern, Filtern und der Liste laufender Ausschreibungen](docs/bilder/posteingang.png) | ![Kalender der Vertragsenden und die Liste der auslaufenden Verträge](docs/bilder/vertragsenden.png) |
+
 > **Zur Sprache.** Die Oberfläche, die Suchprofile und alles, was du am Bildschirm liest,
 > sind auf Deutsch. Der Quelltext, seine Kommentare und die Namen der Befehle sind
 > spanisch geblieben: Dieses Projekt ist die deutsche Fassung von `licitaciones-radar`,
