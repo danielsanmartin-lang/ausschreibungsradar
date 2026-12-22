@@ -114,7 +114,7 @@ def detalle_progreso() -> dict | None:
 def lanzar(*, reiniciar_cursor: bool = False, dias: int | None = None,
            fuentes: list | None = None, backfill: list | None = None,
            primera_carga: bool = False, etapas: list | None = None,
-           meses: int | None = None) -> dict:
+           bd: Path | str | None = None) -> dict:
     """Arranca la ingesta en segundo plano. Lanza RuntimeError si ya hay una.
 
     El cerrojo definitivo lo toma el proceso hijo; esta comprobación solo sirve
@@ -123,12 +123,15 @@ def lanzar(*, reiniciar_cursor: bool = False, dias: int | None = None,
     activa = en_marcha()
     if activa:
         raise RuntimeError(
-            f"Es läuft bereits eine Suche seit {activa.get('iniciada', '?')}."
+            f"Es läuft bereits ein Abruf, gestartet {activa.get('iniciada', '?')}."
         )
 
     # -u desactiva el buffer del hijo: sin él, las líneas del registro que lee la
     # aplicación llegarían a ráfagas en lugar de a medida que pasan las cosas.
-    orden = [sys.executable, "-u", str(rutas.ENTRADA_CLI), "ingest"]
+    orden = [sys.executable, "-u", str(rutas.ENTRADA_CLI)]
+    if bd:
+        orden += ["--bd", str(bd)]
+    orden.append("ingest")
     if primera_carga:
         orden.append("--primera-carga")
         if etapas:
@@ -141,8 +144,6 @@ def lanzar(*, reiniciar_cursor: bool = False, dias: int | None = None,
         orden.append("--reiniciar-cursor")
     if dias:
         orden += ["--dias", str(int(dias))]
-    if meses:
-        orden += ["--meses", str(int(meses))]
 
     SALIDA.parent.mkdir(parents=True, exist_ok=True)
     # El descriptor se cierra en cuanto arranca el hijo: él ya tiene su propia copia.
@@ -196,3 +197,94 @@ def ultimas_lineas(n: int = 12) -> list[str]:
         if l.strip() and "(buyer-country" not in l
     ]
     return utiles[-n:]
+
+
+# A partir de cuánto sin moverse nada se deja de decir «va lenta» y se dice «parece
+# atascada». Tres minutos, como el aviso que ya tenía la pantalla de arranque: un intento
+# de conexión puede pasarse dos minutos callado y eso todavía es lentitud.
+SIN_AVANCE_SOSPECHOSO = 180
+
+
+def _dias_desde(iso: str | None) -> int | None:
+    if not iso:
+        return None
+    try:
+        cuando = datetime.fromisoformat(iso)
+    except ValueError:
+        return None
+    if cuando.tzinfo is None:
+        cuando = cuando.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - cuando).days
+
+
+def _ritmo_legible(bytes_por_s: float) -> str:
+    """Como `progreso._ritmo`, pero sin el «0,0 MB/s» que no dice nada en una frase.
+
+    El corte es el mismo redondeo de `_ritmo`: así, cuando la línea de progreso dice
+    «0,1 MB/s», la explicación de debajo no dice «menos de 0,1».
+    """
+    if round(bytes_por_s / (1024 * 1024), 1) == 0:
+        return "weniger als 0,1 MB/s"
+    return progreso._ritmo(bytes_por_s)
+
+
+def _minutos(segundos: float) -> str:
+    n = max(1, round(segundos / 60))
+    return "1 Minute" if n == 1 else f"{n} Minuten"
+
+
+def explicar_lentitud(det: dict | None, ultima_busqueda: str | None = None) -> str | None:
+    """Por qué está tardando la búsqueda, en dos o tres frases. None si no hay nada que contar.
+
+    Se compone aquí y no en el JavaScript por lo mismo que `progreso._frase()`: se puede
+    probar, y la pantalla solo tiene que pintarlo. La enseña la pantalla de arranque
+    cuando la búsqueda pasa de un par de minutos, que es cuando alguien empieza a pensar
+    que se ha colgado. La búsqueda que lo motivó tardó 1h45 avanzando todo el rato: no
+    estaba colgada, pero nada en la pantalla lo decía.
+    """
+    if not det:
+        return None
+    from . import vigilante
+
+    callado = det.get("sin_avance") or 0
+    if callado >= SIN_AVANCE_SOSPECHOSO:
+        return (
+            f"Seit {progreso._dur(callado)} bewegt sich nichts, der Abruf könnte also "
+            f"hängen. Bleibt das so, bricht er nach {_minutos(vigilante.SIN_AVANCE_MAX)} "
+            "von selbst ab. Was schon angekommen ist, bleibt gespeichert."
+        )
+
+    fuente = det.get("fuente") or ""
+    if fuente.startswith(progreso.FUENTES_EN_LOCAL):
+        return ("Alles ist heruntergeladen: Jetzt wird das Neue mit deinen Suchbegriffen "
+                "abgeglichen, das ist der letzte Schritt.")
+
+    fase = det.get("fase") or ""
+    velocidad = det.get("bytes_por_s") or 0
+    partes = []
+    if fuente.startswith("oeffentlichevergabe"):
+        frase = ("Der Bekanntmachungsservice liefert jeden Tag als eine Datei von rund 9 MB "
+                 "und jeden Monat der Historie als eine von rund 140 MB")
+        if velocidad:
+            frase += f"; sein Server antwortet gerade mit {_ritmo_legible(velocidad)}"
+            if velocidad < 512 * 1024:
+                frase += ", jede Datei dauert also mehrere Minuten"
+        partes.append(frase + ".")
+    elif velocidad:
+        quien = det.get("titulo") or fuente or "Die Quelle"
+        partes.append(f"{quien[:1].upper()}{quien[1:]} antwortet mit "
+                      f"{_ritmo_legible(velocidad)}.")
+
+    if fase.startswith(progreso.FASES_DE_ESPERA):
+        partes.append("Wenn der Server nicht antwortet, wird bis zu 2 Minuten gewartet und "
+                      "die Datei dann noch einmal angefordert.")
+
+    dias = _dias_desde(ultima_busqueda)
+    if dias is not None and dias >= 2:
+        partes.append(f"Seit dem letzten Abruf sind {dias} Tage vergangen, es gibt also mehr "
+                      "nachzuholen.")
+
+    if not partes:
+        return None
+    partes.append("Was schon angekommen ist, bleibt gespeichert.")
+    return " ".join(partes)

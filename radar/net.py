@@ -4,17 +4,15 @@ Por qué existe este módulo en lugar de llamar a urlopen directamente:
 
 Hay dos problemas de TLS que rompen la ingesta si se usa urlopen a pelo:
 
-1. Sitios de la administración española (PLACSP, euskadi.eus) sirven cadenas
-   firmadas por raíces ausentes del almacén de macOS/OpenSSL:
-   `AC RAIZ FNMT-RCM SERVIDORES SEGUROS` (FNMT-RCM) e `Izenpe.com`. Sin ellas el
-   handshake falla con "self signed certificate in certificate chain".
+1. Hay sitios que sirven cadenas firmadas por raíces ausentes del almacén de
+   macOS/OpenSSL. Sin ellas el handshake falla con "self signed certificate in
+   certificate chain".
 2. Los Python instalados desde python.org suelen venir con CERO raíces cargadas
    (`cert_store_stats() == {'x509': 0}`), así que depender del almacén del sistema
    hace que la herramienta funcione en un Mac y falle en el de al lado.
 
 La solución NO es desactivar la verificación en ningún caso. Se usa el bundle
-autocontenido `config/certs/ca-bundle.pem` (almacén de Mozilla, que ya incluye las
-raíces españolas) y, de forma aditiva, lo que el sistema tenga cargado. Resultado:
+autocontenido `config/certs/ca-bundle.pem` (almacén de Mozilla) y, de forma aditiva, lo que el sistema tenga cargado. Resultado:
 comportamiento idéntico en cualquier equipo y verificación siempre activa.
 """
 
@@ -28,7 +26,9 @@ import ssl
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Callable, Iterator
 
 from . import progreso
 
@@ -54,7 +54,7 @@ HUELLAS_ESPERADAS = {
 }
 
 USER_AGENT = (
-    "ausschreibungsradar/1.0 (internes Werkzeug zur Beobachtung oeffentlicher "
+    "ausschreibungsradar/2.0 (internes Werkzeug zur Beobachtung oeffentlicher "
     "Ausschreibungen; +https://github.com/danielsanmartin-lang/ausschreibungsradar)"
 )
 
@@ -65,7 +65,7 @@ class ErrorRed(Exception):
     """Fallo de red no recuperable tras agotar los reintentos.
 
     `codigo` lleva el estado HTTP cuando lo hubo, y sirve para distinguir «esto no
-    existe» de «esto se ha roto»: PLACSP no publica el ZIP anual de todos los años en
+    existe» de «esto se ha roto»: una fuente puede no tener todos los periodos en
     todos los datasets, y un 404 ahí es información, no una avería.
     """
 
@@ -102,16 +102,16 @@ def contexto_ssl() -> ssl.SSLContext:
 
     if not BUNDLE_CA.exists():
         raise ErrorRed(
-            f"Falta el bundle de CAs en {BUNDLE_CA}. Sin él fallará el "
-            "handshake TLS. Regenéralo con: python3 herramientas/regenerar_ca_bundle.py"
+            f"Das Zertifikats-Bundle fehlt: {BUNDLE_CA}. Ohne es kommt keine sichere "
+            "Verbindung zustande. Neu erzeugen: python3 herramientas/regenerar_ca_bundle.py"
         )
 
     huellas = _huellas_del_bundle(BUNDLE_CA)
     if not HUELLAS_ESPERADAS.issubset(huellas):
         raise ErrorRed(
-            "El bundle de CAs no incluye las raíces esperadas "
-            f"(faltan {len(HUELLAS_ESPERADAS - huellas)} de {len(HUELLAS_ESPERADAS)}): "
-            "parece recortado. Regenera config/certs/ca-bundle.pem antes de seguir."
+            "Im Zertifikats-Bundle fehlen erwartete Stammzertifikate "
+            f"({len(HUELLAS_ESPERADAS - huellas)} von {len(HUELLAS_ESPERADAS)}): Es ist "
+            "offenbar unvollständig. Erzeuge zuerst config/certs/ca-bundle.pem neu."
         )
 
     ctx = ssl.create_default_context(cafile=str(BUNDLE_CA))
@@ -128,7 +128,31 @@ def contexto_ssl() -> ssl.SSLContext:
     return ctx
 
 
+# Lo que hay que hacer justo antes de salir a la red. Lo pone `pipeline.ingerir` para
+# guardar lo que lleva escrito antes de cada descarga: si no, la transacción abierta
+# —y con ella el cerrojo de escritura de la base— seguía tomada mientras se esperaba a
+# el fichero siguiente. Un export mensual pesa más de cien megas: en una conexión lenta
+# son minutos en los que nadie podía marcar, descartar ni anotar nada en la bandeja.
+_antes_de_la_red: Callable[[], None] | None = None
+
+
+@contextmanager
+def antes_de_cada_descarga(funcion: Callable[[], None]) -> Iterator[None]:
+    """Ejecuta `funcion` antes de cada petición de red mientras dure el bloque."""
+    global _antes_de_la_red
+    previa = _antes_de_la_red
+    _antes_de_la_red = funcion
+    try:
+        yield
+    finally:
+        _antes_de_la_red = previa
+
+
 def _abrir(req: urllib.request.Request, timeout: int):
+    # Es lo único que llama a `urlopen`, así que vale para todas las fuentes, las
+    # descargas a fichero y cada reintento.
+    if _antes_de_la_red is not None:
+        _antes_de_la_red()
     return urllib.request.urlopen(req, timeout=timeout, context=contexto_ssl())
 
 
@@ -175,7 +199,7 @@ def _reanudacion(parcial: Path, meta: Path, url: str) -> tuple[int, str | None]:
 
     Devuelve (0, None) siempre que no haya CERTEZA de que el `.parcial` pertenece al
     mismo fichero que hay ahora en el servidor. El ZIP del año en curso lo reescribe
-    PLACSP cada día, y reanudar a ciegas cose dos ficheros distintos: el destrozo no
+    la fuente, y reanudar a ciegas cose dos ficheros distintos: el destrozo no
     se ve hasta cuarenta minutos más tarde, cuando `zipfile` dice «File is not a zip
     file» y el año entero queda marcado como fallido.
 
@@ -298,7 +322,7 @@ def descargar(
                     detalle = ""
                 raise ErrorRed(
                     f"{url} -> HTTP {exc.code} {exc.reason}"
-                    + (f"\n  respuesta: {detalle}" if detalle else ""),
+                    + (f"\n  Antwort: {detalle}" if detalle else ""),
                     codigo=exc.code,
                 ) from exc
             ultimo_error = exc
@@ -308,12 +332,12 @@ def descargar(
         if intento < intentos:
             espera = min(2 ** intento, 30)
             log.warning(
-                "Fallo al descargar %s (intento %d/%d): %s. Reintento en %ds",
+                "Download von %s fehlgeschlagen (Versuch %d/%d): %s. Neuer Versuch in %ds",
                 url, intento, intentos, ultimo_error, espera,
             )
             _esperar(espera, f"{progreso.FASE_FALLO} {intento}/{intentos}")
 
-    raise ErrorRed(f"{url} falló tras {intentos} intentos: {ultimo_error}")
+    raise ErrorRed(f"{url} nach {intentos} Versuchen fehlgeschlagen: {ultimo_error}")
 
 
 def descargar_json(url: str, **kwargs) -> object:
@@ -401,12 +425,12 @@ def descargar_a_fichero(url: str, destino: Path, *, timeout: int = 600,
                     # El prefijo «descargando» es obligatorio: la línea de la terminal
                     # y la barra de la aplicación filtran las fases por ahí.
                     progreso.fase(progreso.FASE_REANUDANDO)
-                    log.info("Se reanuda %s desde %s bytes", destino.name, f"{desde:,}")
+                    log.info("%s wird ab %s Bytes fortgesetzt", destino.name, f"{desde:,}")
                 else:
                     if desde:
                         log.info(
-                            "%s llega completo (HTTP %s): o el servidor ignora el Range "
-                            "o el fichero ha cambiado. Se empieza de cero.",
+                            "%s kommt vollständig (HTTP %s): Der Server ignoriert den Teilabruf oder "
+                            "die Datei hat sich geändert. Der Download beginnt von vorn.",
                             destino.name, resp.status,
                         )
                     desde, modo, total = 0, "wb", _longitud(resp)
@@ -432,7 +456,7 @@ def descargar_a_fichero(url: str, destino: Path, *, timeout: int = 600,
                 # El rango ya no vale: el fichero encogió, o el `.parcial` era ya del
                 # tamaño completo. No es un fallo del servidor —lo que sobraba era
                 # nuestro offset—, así que no gasta intento ni espera.
-                log.info("%s: el servidor rechaza el rango; se baja desde cero",
+                log.info("%s: Der Server lehnt den Teilabruf ab, der Download beginnt von vorn",
                          destino.name)
                 _tirar_lo_bajado()
                 if presupuesto == intentos:
@@ -454,7 +478,7 @@ def descargar_a_fichero(url: str, destino: Path, *, timeout: int = 600,
                 _tirar_lo_bajado()
                 raise ErrorRed(
                     f"{url} -> HTTP {exc.code} {exc.reason}"
-                    + (f"\n  respuesta: {detalle}" if detalle else ""),
+                    + (f"\n  Antwort: {detalle}" if detalle else ""),
                     codigo=exc.code,
                 ) from exc
             ultimo_error = exc
@@ -466,12 +490,12 @@ def descargar_a_fichero(url: str, destino: Path, *, timeout: int = 600,
         if intento < presupuesto:
             espera = min(2 ** intento, 30)  # el mismo backoff que descargar()
             log.warning(
-                "Fallo al descargar %s (intento %d/%d): %s. Reintento en %ds",
+                "Download von %s fehlgeschlagen (Versuch %d/%d): %s. Neuer Versuch in %ds",
                 url, intento, presupuesto, ultimo_error, espera,
             )
             _esperar(espera, f"{progreso.FASE_FALLO} {intento}/{presupuesto}")
 
     raise ErrorRed(
-        f"{url} falló tras {intentos} intentos: {ultimo_error}. Lo descargado se "
-        f"conserva en {parcial.name} y la próxima vez se reanudará desde ahí."
+        f"{url} nach {intentos} Versuchen fehlgeschlagen: {ultimo_error}. Das bisher "
+        f"Geladene bleibt in {parcial.name}; beim nächsten Mal geht es dort weiter."
     )

@@ -337,7 +337,7 @@ class TestDescargarAFicheroReanudable(unittest.TestCase):
         totales.assert_called_with(len(CUERPO))
 
     def test_la_fase_de_una_reanudacion_sigue_empezando_por_descargando(self):
-        """Contrato literal con `progreso._resumen` y con web/app.js, que filtran las
+        """Contrato literal con `progreso._resumen` y con la interfaz (web/js/), que filtran las
         fases de descarga por ese prefijo."""
         self._dejar_a_medias(700)
         self._servir(

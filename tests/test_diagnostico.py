@@ -11,27 +11,30 @@ Lo segundo es la invariante que hace útil el comando: nada que no salga «ok» 
 quedarse sin remedio.
 """
 
+import io
 import json
 import os
 import plistlib
 import sqlite3
 import tempfile
 import unittest
+import urllib.error
 import zipfile
 from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from radar import busqueda, db, diagnostico, matching, net, programar
+from radar import busqueda, categorias, db, diagnostico, matching, net, programar
 from radar.model import Licitacion
+from radar.sources import oeffentlichevergabe
 
 
 def lic(**kw) -> Licitacion:
     base = dict(
-        fuente="placsp:licitaciones",
-        id_externo="licitaciones:1",
-        objeto="Servicio de simulación de phishing",
-        organo="Ayuntamiento de Prueba",
+        fuente="oeffentlichevergabe",
+        id_externo="lic-1",
+        objeto="Phishing-Simulationen für Beschäftigte",
+        organo="Stadt Musterstadt",
         valor_estimado=120000,
     )
     base.update(kw)
@@ -96,7 +99,11 @@ class TestNoTocaNada(Base):
         # Las migraciones de datos solo se aplican con la tabla ya poblada, así que hace
         # falta un arranque más: es exactamente lo que pasa en una instalación nueva
         # entre la primera ingesta y la siguiente vez que se abre la aplicación.
-        db.conectar(self.bd).close()
+        con = db.conectar(self.bd)
+        # Y la clasificación por temáticas, que no la hace el arranque sino la búsqueda
+        # que lanza al abrirse.
+        categorias.asegurar_al_dia(con)
+        con.close()
         self.assertEqual(diagnostico.migraciones_pendientes(self.bd).estado, "ok")
 
     def test_entre_la_primera_ingesta_y_el_siguiente_arranque_lo_dice(self):
@@ -105,7 +112,7 @@ class TestNoTocaNada(Base):
         self._base_con_datos()
         c = diagnostico.migraciones_pendientes(self.bd)
         self.assertEqual(c.estado, "aviso")
-        self.assertIn("stehen Schemaänderungen aus", c.mensaje)
+        self.assertIn("stehen noch", c.mensaje)
         self.assertIn("automatisch", c.remedio)
 
     def test_un_fichero_que_no_es_una_base_da_un_error_legible(self):
@@ -140,8 +147,8 @@ class TestCertificados(unittest.TestCase):
         self.assertEqual(diagnostico.bundle_de_certificados().estado, "ok")
 
     def test_un_bundle_que_falta_es_un_error_con_remedio(self):
-        """Sin las raíces de la FNMT, PLACSP falla el handshake con un mensaje que no se
-        parece en nada a «faltan certificados»."""
+        """Sin las raíces de ISRG, el Bekanntmachungsservice falla el handshake con un
+        mensaje que no se parece en nada a «faltan certificados»."""
         dir_tmp = tempfile.TemporaryDirectory()
         self.addCleanup(dir_tmp.cleanup)
         parches = [
@@ -209,7 +216,7 @@ class TestIngesta(unittest.TestCase):
                                return_value={"pid": 1, "iniciada": "2026-08-17T09:00:00"}):
             c = diagnostico.ingesta_en_marcha()
         self.assertEqual(c.estado, "ok")
-        self.assertIn("läuft ein Abruf", c.mensaje)
+        self.assertIn("läuft seit", c.mensaje)
 
 
 class TestCache(unittest.TestCase):
@@ -221,31 +228,31 @@ class TestCache(unittest.TestCase):
     def _zip(self, nombre: str) -> Path:
         ruta = self.cache / nombre
         with zipfile.ZipFile(ruta, "w") as zf:
-            zf.writestr("lote_1.atom", "<feed/>")
+            zf.writestr("anuncio.json", "{}")
         return ruta
 
     def test_una_cache_normal_no_es_un_problema(self):
         """Tener 5 GB de históricos es lo esperado, no una avería."""
-        self._zip("licitaciones_2024.zip")
+        self._zip("ov_ocds_2026-06.zip")
         c = diagnostico.cache_de_historicos(self.cache)
         self.assertEqual(c.estado, "ok")
         self.assertEqual(c.datos["ficheros"], 1)
 
     def test_avisa_de_los_zip_que_no_se_pueden_leer(self):
-        self._zip("licitaciones_2024.zip")
-        (self.cache / "licitaciones_2025.zip").write_text("no soy un zip")
+        self._zip("ov_ocds_2026-06.zip")
+        (self.cache / "ov_ocds_2026-07.zip").write_text("no soy un zip")
         c = diagnostico.cache_de_historicos(self.cache)
         self.assertEqual(c.estado, "aviso")
-        self.assertEqual(c.datos["ilegibles"], ["licitaciones_2025.zip"])
+        self.assertEqual(c.datos["ilegibles"], ["ov_ocds_2026-07.zip"])
         self.assertTrue(c.remedio)
 
     def test_avisa_de_una_descarga_a_medias(self):
-        self._zip("licitaciones_2024.zip")
-        (self.cache / "licitaciones_2026.zip.parcial").write_bytes(b"x" * 100)
+        self._zip("ov_ocds_2026-06.zip")
+        (self.cache / "ov_ocds_2026-08.zip.parcial").write_bytes(b"x" * 100)
         c = diagnostico.cache_de_historicos(self.cache)
         self.assertEqual(c.estado, "aviso")
-        self.assertEqual(c.datos["parciales"], ["licitaciones_2026.zip.parcial"])
-        self.assertIn("setzen dort fort", c.remedio)
+        self.assertEqual(c.datos["parciales"], ["ov_ocds_2026-08.zip.parcial"])
+        self.assertIn("fortgesetzt", c.remedio)
 
     def test_el_hueco_de_icloud_se_reconoce_por_los_bloques(self):
         """Un fichero que declara 1,8 GB y no tiene ni un bloque detrás está vaciado."""
@@ -271,35 +278,30 @@ class TestCache(unittest.TestCase):
         Python 3.9 no pasa por el `os` del módulo, así que parchear ahí daba un test que
         pasaba en 3.14 y fallaba en 3.9.
         """
-        self._zip("licitaciones_2024.zip")
+        self._zip("ov_ocds_2026-06.zip")
         with mock.patch.object(diagnostico, "_sin_bloques", return_value=True), \
              mock.patch.object(diagnostico.zipfile, "is_zipfile",
                                side_effect=AssertionError("no se puede abrir")):
             c = diagnostico.cache_de_historicos(self.cache)
         self.assertEqual(c.estado, "aviso")
-        self.assertEqual(c.datos["vaciados"], ["licitaciones_2024.zip"])
+        self.assertEqual(c.datos["vaciados"], ["ov_ocds_2026-06.zip"])
 
-    def test_un_tramo_antiguo_de_la_cache_nunca_caduca(self):
-        """El radar español vigilaba la edad del ZIP porque PLACSP reescribía el del año
-        en curso cada día, y reaprovecharlo en noviembre hacía parecer que el año estaba
-        completo cuando le faltaban semanas.
-
-        Aquí esa clase de fallo no puede ocurrir: solo se cachean tramos ya CERRADOS —un
-        mes que terminó, un día que terminó— y esos no vuelven a cambiar nunca. Un
-        fichero de hace diez días es tan válido como el de esta mañana."""
-        ruta = self._zip("ov_ocds_2025-03.zip")
-        viejo = os.stat(ruta).st_mtime - 10 * 24 * 3600
+    def test_un_zip_viejo_no_caduca(self):
+        """Del Bekanntmachungsservice solo se guardan tramos cerrados, que no vuelven a
+        cambiar: ni el del mes pasado se queda viejo."""
+        ruta = self._zip(f"ov_ocds_{date.today():%Y-%m}.zip")
+        viejo = os.stat(ruta).st_mtime - 400 * 24 * 3600
         os.utime(ruta, (viejo, viejo))
         c = diagnostico.cache_de_historicos(self.cache)
         self.assertEqual(c.estado, "ok")
-        self.assertNotIn("refrescará", c.mensaje)
+        self.assertFalse(c.remedio)
 
 
 class TestTareaDiaria(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
-        self.plist = Path(self.dir.name) / "app.zepo.ausschreibungsradar.ingest.plist"
+        self.plist = Path(self.dir.name) / "com.ausschreibungsradar.ingesta.plist"
         parche = mock.patch.object(programar, "PLIST", self.plist)
         parche.start()
         self.addCleanup(parche.stop)
@@ -359,7 +361,7 @@ class TestTareaDiaria(unittest.TestCase):
              mock.patch.object(diagnostico, "MB_MAXIMO_LOG", 0):
             c = diagnostico.registro_de_la_tarea()
         self.assertEqual(c.estado, "aviso")
-        self.assertIn("rotiert", c.mensaje)
+        self.assertIn("nie gekürzt", c.mensaje)
 
 
 class TestTerminosDeBusqueda(Base):
@@ -374,11 +376,12 @@ class TestTerminosDeBusqueda(Base):
 
     def test_unos_perfiles_invalidos_se_reportan_con_el_motivo_exacto(self):
         ruta = self._escribir([{
-            "name": "Roto", "terminos_debiles": ["concienci"], "contexto_requerido": [],
+            "name": "Kaputt", "schwache_begriffe": ["sensibilisier"],
+            "erforderlicher_kontext": [],
         }])
         c = diagnostico.terminos_de_busqueda(ruta)
         self.assertEqual(c.estado, "error")
-        self.assertIn("contexto", c.mensaje)
+        self.assertIn("Kontext", c.mensaje)
 
     def test_un_json_a_medio_escribir_no_tumba_el_diagnostico(self):
         ruta = self.raiz / "suchprofile.json"
@@ -389,11 +392,19 @@ class TestTerminosDeBusqueda(Base):
 
     def test_los_avisos_de_terminos_cortos_llegan_al_diagnostico(self):
         ruta = self._escribir([{
-            "name": "Corto", "starke_begriffe": ["bsi"],
+            "name": "Kurz", "starke_begriffe": ["bsi"],
         }])
         c = diagnostico.terminos_de_busqueda(ruta)
         self.assertEqual(c.estado, "aviso")
-        self.assertIn("innerhalb anderer Wörter", c.mensaje)
+        self.assertIn("„bsi“", c.mensaje)
+        self.assertIn("nur 3 Zeichen", c.mensaje)
+
+    def test_un_fichero_con_las_claves_antiguas_tambien_vale(self):
+        ruta = self.raiz / "suchprofile.json"
+        ruta.write_text(json.dumps({"perfiles": [
+            {"nombre": "Alt", "terminos_fuertes": ["phishing"]}]}), encoding="utf-8")
+        c = diagnostico.terminos_de_busqueda(ruta)
+        self.assertEqual((c.estado, c.datos["activos"]), ("ok", 1), c.mensaje)
 
 
 class TestIntegridad(Base):
@@ -420,7 +431,67 @@ class TestIntegridad(Base):
         con.close()
         c = diagnostico.integridad_de_la_base(self.bd, ejecutar=True)
         self.assertEqual(c.estado, "error")
-        self.assertIn("die Suche findet nicht alles", c.mensaje)
+        self.assertIn("Suchfeld", c.mensaje)
+
+
+class TestServicioDeAnuncios(unittest.TestCase):
+    """La prueba de red: pregunta por un día cerrado y no se baja el ZIP."""
+
+    HOY = date(2026, 9, 22)  # martes
+
+    def _preguntar(self, respuesta):
+        self.peticiones = []
+
+        def abrir(peticion, timeout):
+            self.peticiones.append(peticion)
+            if isinstance(respuesta, Exception):
+                raise respuesta
+            return respuesta
+
+        with mock.patch.object(net, "_abrir", side_effect=abrir):
+            return diagnostico.servicio_de_anuncios(ejecutar=True, hoy=self.HOY)
+
+    def _http(self, codigo):
+        return urllib.error.HTTPError("https://x", codigo, "", {}, io.BytesIO(b""))
+
+    def test_sin_con_red_no_se_pregunta(self):
+        with mock.patch.object(net, "_abrir",
+                               side_effect=AssertionError("no debe salir a internet")):
+            c = diagnostico.servicio_de_anuncios()
+        self.assertEqual(c.estado, "omitida")
+        self.assertIn("--con-red", c.remedio)
+
+    def test_pide_un_dia_laborable_cerrado_con_el_accept_correcto(self):
+        zip_enorme = io.BytesIO(b"PK\x03\x04" + b"x" * 1000)
+        c = self._preguntar(zip_enorme)
+        self.assertEqual(c.estado, "ok", c.mensaje)
+        # El domingo 20 no vale: el viernes anterior.
+        self.assertTrue(self.peticiones[0].full_url.endswith("?pubDay=2026-09-18"))
+        self.assertEqual(self.peticiones[0].get_header("Accept"),
+                         oeffentlichevergabe.ACEPTA["ocds"])
+        self.assertTrue(zip_enorme.closed)
+
+    def test_un_dia_sin_anuncios_tambien_es_que_contesta(self):
+        self.assertEqual(self._preguntar(self._http(404)).estado, "ok")
+
+    def test_si_rechaza_el_formato_es_un_error(self):
+        """El servicio ha cambiado: reintentar no lo arregla."""
+        c = self._preguntar(self._http(406))
+        self.assertEqual(c.estado, "error")
+        self.assertIn("406", c.mensaje)
+        self.assertTrue(c.remedio)
+
+    def test_sin_red_o_con_el_servidor_caido_es_solo_un_aviso(self):
+        for fallo in (self._http(503), urllib.error.URLError("timed out"), TimeoutError()):
+            with self.subTest(fallo=fallo):
+                c = self._preguntar(fallo)
+                self.assertEqual(c.estado, "aviso")
+                self.assertTrue(c.remedio)
+
+    def test_una_pagina_en_vez_del_zip_se_dice(self):
+        c = self._preguntar(io.BytesIO(b"<html>Wartung</html>"))
+        self.assertEqual(c.estado, "aviso")
+        self.assertIn("ZIP", c.mensaje)
 
 
 class TestVersionPublicada(unittest.TestCase):
@@ -438,7 +509,7 @@ class TestVersionPublicada(unittest.TestCase):
         from radar import actualizacion
 
         respuesta = {"version_actual": "1.0.1", "version_nueva": None, "hay_nueva": False,
-                     "notas": "", "url_zip": None, "error": "No se ha podido preguntar"}
+                     "notas": "", "url_zip": None, "error": "Keine Antwort"}
         with mock.patch.object(actualizacion, "comprobar", return_value=respuesta):
             c = diagnostico.version_publicada(ejecutar=True)
         self.assertEqual(c.estado, "aviso", "el código de salida no puede depender del wifi")
@@ -452,6 +523,44 @@ class TestVersionPublicada(unittest.TestCase):
             c = diagnostico.version_publicada(ejecutar=True)
         self.assertEqual(c.estado, "aviso")
         self.assertIn("radar.py actualizar", c.remedio)
+
+
+class TestCompactacion(Base):
+    def _con_edad(self, visto, ultima=None):
+        con = db.conectar(self.bd)
+        db.guardar(con, lic())
+        con.execute("UPDATE licitaciones SET visto_primera_vez = ?", (visto,))
+        if ultima:
+            db.escribir_preferencia(con, db.CLAVE_ULTIMA_COMPACTACION, ultima)
+        con.commit()
+        con.close()
+
+    def test_una_base_pequena_no_lo_necesita(self):
+        self._con_edad("2025-01-01T00:00:00+00:00")
+        self.assertEqual(diagnostico.compactacion(self.bd).estado, "ok")
+
+    def test_una_base_grande_y_vieja_sin_compactar_lo_sugiere(self):
+        self._con_edad("2025-01-01T00:00:00+00:00")
+        with mock.patch.object(diagnostico, "MB_PARA_COMPACTAR", 0):
+            c = diagnostico.compactacion(self.bd)
+        self.assertEqual(c.estado, "aviso")
+        self.assertIn("radar.py compactar", c.remedio)
+
+    def test_compactada_hace_poco_no(self):
+        hace_poco = diagnostico.datetime.now(diagnostico.timezone.utc).isoformat()
+        self._con_edad("2025-01-01T00:00:00+00:00", ultima=hace_poco)
+        with mock.patch.object(diagnostico, "MB_PARA_COMPACTAR", 0):
+            self.assertEqual(diagnostico.compactacion(self.bd).estado, "ok")
+
+    def test_recien_construida_no(self):
+        """La primera carga deja la base prieta: sugerirlo ahí sería ruido."""
+        self._con_edad(diagnostico.datetime.now(diagnostico.timezone.utc).isoformat())
+        with mock.patch.object(diagnostico, "MB_PARA_COMPACTAR", 0):
+            self.assertEqual(diagnostico.compactacion(self.bd).estado, "ok")
+
+    def test_no_crea_la_base(self):
+        self.assertEqual(diagnostico.compactacion(self.bd).estado, "omitida")
+        self.assertFalse(self.bd.exists())
 
 
 class TestConjunto(Base):
@@ -495,3 +604,54 @@ class TestConjunto(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSaludDeLasFuentes(unittest.TestCase):
+    """Mismo criterio que la bandeja: solo es problema una fuente que falla."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.bd = Path(self.dir.name) / "t.db"
+        en_marcha = mock.patch.object(busqueda, "en_marcha", return_value=None)
+        en_marcha.start()
+        self.addCleanup(en_marcha.stop)
+
+    def _ingesta(self, fuente, *, vistos, error=None):
+        con = db.conectar(self.bd)
+        try:
+            db.cerrar_ingest(con, db.abrir_ingest(con, fuente), vistos=vistos, error=error)
+            con.commit()
+        finally:
+            con.close()
+
+    def test_una_fuente_sin_registros_no_es_un_aviso(self):
+        self._ingesta("ted", vistos=23)
+        self._ingesta("oeffentlichevergabe", vistos=0)
+        c = diagnostico.salud_de_las_fuentes(self.bd)
+        self.assertEqual(c.estado, "ok")
+
+    def test_una_fuente_que_falla_es_un_error_y_dice_por_que(self):
+        self._ingesta("ted", vistos=23)
+        self._ingesta("oeffentlichevergabe", vistos=0, error=(
+            "ErrorRed: https://x falló tras 4 intentos: <urlopen error [Errno 8] "
+            "nodename nor servname provided, or not known>"))
+        c = diagnostico.salud_de_las_fuentes(self.bd)
+        self.assertEqual(c.estado, "error")
+        self.assertIn("Bekanntmachungsservice", c.mensaje)
+        self.assertIn("keine Internetverbindung", c.mensaje)
+
+    def test_una_fuente_parada_es_un_aviso_y_no_un_error(self):
+        """Es la fuente la que no publica: no hay nada que arreglar en la app."""
+        con = db.conectar(self.bd)
+        try:
+            log_id = db.abrir_ingest(con, "oeffentlichevergabe")
+            db.cerrar_ingest(con, log_id, vistos=183,
+                             frescura="2026-11-30T20:15:26.312+01:00")
+            con.execute("UPDATE ingest_log SET terminado_en = '2026-12-09T11:19:12+00:00'")
+            con.commit()
+        finally:
+            con.close()
+        c = diagnostico.salud_de_las_fuentes(self.bd)
+        self.assertEqual(c.estado, "aviso")
+        self.assertIn("nichts Neues", c.mensaje)

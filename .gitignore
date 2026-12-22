@@ -3,12 +3,14 @@
 # arrancar, no se comparte.
 data/
 
-# Los términos de búsqueda de cada uno. Solo se versiona `suchprofile.beispiel.json`, que es
-# genérico: la lista de verdad —raíces, erratas de los pliegos, lenguas cooficiales— es el
-# trabajo de la persona y no tiene por qué acabar en un repositorio público.
+# Los términos de búsqueda de cada uno, su fichero de trabajo. Se versionan la plantilla
+# genérica, `suchprofile.beispiel.json`, y la lista del equipo, `suchprofile.team.json`,
+# si alguien la publica a propósito con `radar.py compartir-perfiles`.
 config/suchprofile.json
 config/suchprofile.vorherige.json
 config/suchprofile.json.tmp
+# Qué lista del equipo se le aplicó o descartó cada uno (ver `radar/perfiles_equipo.py`).
+config/suchprofile.team.status.json
 
 # Lo que aparta el actualizador para poder volver atrás (radar.anterior/, web.anterior/…).
 *.anterior

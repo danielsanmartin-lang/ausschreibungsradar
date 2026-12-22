@@ -17,12 +17,12 @@ correcta contesta 406 (con la lista de tipos aceptables en el cuerpo, que es una
 real). No admite rangos de fechas —`pubDayFrom` da 400— ni filtrar por CPV en servidor:
 se descarga todo y se filtra en local.
 
-**Se leen dos formatos, y no es por gusto.** El OCDS trae el cuerpo completo de los
-anuncios pero NO la fecha límite de presentación (medido: 0 de 857 en un día). La trae el
-XML eForms, y con buena cobertura (420 de 857, el 83 % de las licitaciones vivas), pero
-ese no trae el cuerpo normalizado. Así que el conector baja OCDS siempre, y eForms solo
-cuando se le pide (`con_eforms`), que es la ventana reciente: un plazo que ya venció no
-vale para nada, y bajar eForms de dos años sería el 69 % del tráfico por un dato caducado.
+**Se leen dos formatos, y no es por gusto.** El OCDS trae el cuerpo normalizado de los
+anuncios, pero NO la fecha límite (medido: 0 de 857 en un día), ni el número de ofertas,
+ni los criterios, ni las prórrogas, ni quién ganó cada lote. Todo eso está en el XML
+eForms, que se lee en `eforms.py`; medido sobre un día de 1.180 anuncios, el plazo está en
+todas las licitaciones (565 de 565) y el resultado por lote en 571 de 599 adjudicaciones.
+Con `con_eforms` desactivado se baja solo el OCDS y esos campos quedan vacíos.
 
 Los nombres de fichero coinciden exactamente entre los dos formatos —comprobado sobre un
 día entero: 857 y 857, cero huérfanos—, así que el cruce es por nombre y no hay que
@@ -31,7 +31,6 @@ interpretar ids.
 
 from __future__ import annotations
 
-import io
 import json
 import logging
 import re
@@ -43,10 +42,15 @@ from typing import Iterator
 
 from .. import net, progreso, rutas
 from ..model import (
-    ESTADO_ADJUDICADA, ESTADO_DESCONOCIDO, ESTADO_FORMALIZADA, ESTADO_PREVIO,
-    ESTADO_PUBLICADA, ESTADO_RESUELTA, Licitacion, duracion_a_meses,
+    ESTADO_ADJUDICADA, ESTADO_ANULADA, ESTADO_DESCONOCIDO, ESTADO_EVALUACION,
+    ESTADO_FORMALIZADA, ESTADO_PREVIO, ESTADO_PUBLICADA, ESTADO_RESUELTA, Licitacion,
+    duracion_a_meses,
 )
+from . import eforms
 from .base import bundesland_desde_nuts
+from .eforms import (
+    fecha_real, hora_berlin, importe_creible, limpio, num_lote, resumir_adjudicaciones,
+)
 
 log = logging.getLogger(__name__)
 
@@ -100,6 +104,7 @@ TIPOS_CONTRATO = {
     "works": "Bauleistungen",
     "services": "Dienstleistungen",
     "supplies": "Lieferleistungen",
+    "goods": "Lieferleistungen",
 }
 
 # Tope de enlaces que se guardan por anuncio. Medido: la media es 0,8 documentos, pero hay
@@ -121,6 +126,9 @@ MAX_DESCRIPCION = 2000
 # dentro del índice FTS5—, así que la cola larga multiplica. A 4.000 se recorta el 5 % de
 # los anuncios con lotes y se corta la cola de raíz.
 MAX_LOTES = 4000
+
+# Tope de resultados por lote en `raw`: los acuerdos marco grandes pasan de cien.
+MAX_ADJUDICACIONES = 120
 
 
 def _hoy_berlin() -> date:
@@ -153,20 +161,6 @@ def _texto_lote(lote: dict) -> str:
     return " · ".join(p for p in partes if p)
 
 
-def _sin_desplazamiento(valor: str | None) -> str | None:
-    """`2026-10-15+02:00` -> `2026-10-15`.
-
-    Se quita a propósito, no se conserva. Por dos razones duras: `model._fecha_iso` no
-    tiene patrón para `%Y-%m-%d%z` y `datetime.fromisoformat` no traga esa forma por
-    debajo de Python 3.11; y mezclar en la misma columna TEXT valores con y sin
-    desplazamiento rompe las comparaciones lexicográficas de fechas que hace
-    `consultas.py`. Alemania es un solo huso: se guarda hora de pared.
-    """
-    if not valor:
-        return None
-    return re.sub(r"(?:Z|[+-]\d{2}:?\d{2})$", "", valor.strip()) or None
-
-
 def _importe_eur(valor: dict | None) -> float | None:
     """El importe solo si está en euros.
 
@@ -178,7 +172,7 @@ def _importe_eur(valor: dict | None) -> float | None:
         return None
     if (valor.get("currency") or "EUR").upper() != "EUR":
         return None
-    return valor["amount"]
+    return importe_creible(valor["amount"])
 
 
 def _estado(release: dict) -> str:
@@ -203,8 +197,11 @@ def _estado(release: dict) -> str:
 
     premios = release.get("awards") or []
     estados = {a.get("status") for a in premios if a.get("status")}
-    if premios and estados and estados == {"unsuccessful"}:
+    if premios and estados == {"unsuccessful"}:
         return ESTADO_RESUELTA
+    # Un anuncio de resultado en el que todavía no hay nada decidido.
+    if premios and estados == {"pending"} and not release.get("contracts"):
+        return ESTADO_EVALUACION
     if release.get("contracts"):
         return ESTADO_FORMALIZADA
     if premios or "award" in tags:
@@ -252,63 +249,103 @@ def _comprador(release: dict) -> tuple[str | None, dict]:
     return ref.get("name") or entidad.get("name"), {}
 
 
-def _adjudicacion(release: dict) -> tuple[str | None, float | None, str | None, list[str]]:
-    """Primer adjudicatario, importe, fecha, y la lista completa.
+def _adjudicaciones(release: dict) -> list[dict]:
+    """El resultado de cada lote según el OCDS, cuando no se ha podido leer del eForms.
 
-    Se guarda **el primero**, no todos unidos por un separador. Un acuerdo marco se
-    adjudica a veinte empresas, y `consultas.competencia()` agrupa por la cadena exacta:
-    un `"A · B"` se contaría como un proveedor distinto de `"A"` y el ranking de
-    Auftragnehmer se llenaría de entradas fantasma. La lista entera va a `raw`.
-
-    El nombre se busca en DOS sitios, y el orden importa. Lo intuitivo es
-    `awards[].suppliers[]`, pero medido sobre 5.818 adjudicaciones reales solo aparece
-    ahí en el 14 %: lo normal es que el `award` traiga el lote, la fecha y el estado, y
-    que la empresa esté en `parties` con el rol `supplier`, que cubre el 92 %. Quedándose
-    solo con lo primero, la pestaña de Auftragnehmer se llenaba al 3 % y parecía que
-    Alemania no publica quién gana.
+    Trae menos: ni las ofertas recibidas ni el tamaño de la empresa. Y a quién se adjudicó
+    solo está en `awards[].suppliers[]` en el 14 % de los casos (medido sobre 5.818): lo
+    normal es que el `award` traiga el lote, la fecha y el estado, y que la empresa esté en
+    `parties` con el rol `supplier`, sin decir de qué lote. Quedándose solo con lo primero,
+    Auftragnehmer se llenaba al 3 % y parecía que Alemania no publica quién gana.
     """
-    nombres: list[str] = []
-    importe = 0.0
-    hay_importe = False
-    fechas: list[str] = []
+    contratos = {c.get("awardID"): c for c in release.get("contracts") or []}
+    salida = []
     for premio in release.get("awards") or []:
-        for proveedor in premio.get("suppliers") or []:
-            nombre = proveedor.get("name")
-            if nombre and nombre not in nombres:
-                nombres.append(nombre)
-        cantidad = _importe_eur(premio.get("value"))
-        if cantidad is not None:
-            importe += cantidad
-            hay_importe = True
-        if premio.get("date"):
-            fechas.append(premio["date"])
-    for contrato in release.get("contracts") or []:
-        if contrato.get("dateSigned"):
-            fechas.append(contrato["dateSigned"])
-    if not nombres:
-        for parte in release.get("parties") or []:
-            if "supplier" in (parte.get("roles") or []) and parte.get("name"):
-                if parte["name"] not in nombres:
-                    nombres.append(parte["name"])
-    return (
-        nombres[0] if nombres else None,
-        importe if hay_importe else None,
-        _sin_desplazamiento(min(fechas)) if fechas else None,
-        nombres,
-    )
+        contrato = contratos.get(premio.get("id")) or {}
+        nombres = [n for n in (limpio(p.get("name")) for p in premio.get("suppliers") or []) if n]
+        importe = _importe_eur(premio.get("value"))
+        formal = fecha_real(contrato.get("dateSigned"))
+        salida.append({
+            "lote": num_lote((premio.get("relatedLots") or [None])[0]),
+            "resultado": premio.get("status"),
+            "adjudicatario": " · ".join(dict.fromkeys(nombres)) or None,
+            "nif_adjudicatario": None,
+            "importe": importe if importe is not None else _importe_eur(contrato.get("value")),
+            "fecha": fecha_real(premio.get("date")) or formal,
+            "formalizacion": formal,
+            "num_ofertas": None, "oferta_min": None, "oferta_max": None,
+            "ofertas_pyme": None, "pyme_ganadora": None,
+        })
+    return salida
 
 
-def parsear_release(payload: dict, *, plazo: str | None = None,
-                    expediente: str | None = None,
-                    valor_estimado: float | None = None,
-                    importe_adjudicacion: float | None = None) -> Licitacion | None:
+def _proveedores(release: dict) -> list[str]:
+    """Las empresas adjudicatarias que da `parties`, sin saber de qué lote es cada una."""
+    return list(dict.fromkeys(
+        n for n in (limpio(p.get("name")) for p in release.get("parties") or []
+                    if "supplier" in (p.get("roles") or [])) if n))
+
+
+def _documentos(urls: list[str]) -> list[dict]:
+    """Los enlaces con el nombre del portal, que es lo que distingue uno de otro: el
+    servicio no publica el título de los documentos."""
+    salida = []
+    for url in urls:
+        host = re.sub(r"^www\.", "", re.sub(r"^\w+://", "", url).split("/")[0].split(":")[0])
+        salida.append({"tipo": "Vergabeunterlagen",
+                       "nombre": f"Vergabeunterlagen auf {host}" if host else None, "url": url})
+    return salida
+
+
+def _vorinformationen(release: dict) -> list[str]:
+    """BT-125: de qué Vorinformation dice venir el anuncio, si la señala con su id.
+
+    También se publica con el número de TED («384770-2026»), pero con eso no se puede
+    encontrar aquí el anuncio al que se refiere.
+    """
+    salida = []
+    for otro in release.get("relatedProcesses") or []:
+        m = re.match(r"^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:-\d+)?$",
+                     str(otro.get("identifier") or "").strip().lower())
+        if m and "planning" in (otro.get("relationship") or []) and m.group(1) not in salida:
+            salida.append(m.group(1))
+    return salida
+
+
+def _detalle_lotes(tender: dict, importes: dict) -> list[dict]:
+    """Cada lote por separado, para saber cuál encaja y a cuánto sale (ver
+    `matching.lotes_que_casan`). Solo si hay más de uno."""
+    lotes = tender.get("lots") or []
+    if len(lotes) < 2:
+        return []
+    cpv: dict[str, list[str]] = {}
+    for item in tender.get("items") or []:
+        clases = [item.get("classification") or {}, *(item.get("additionalClassifications") or [])]
+        for c in clases:
+            if (c.get("scheme") or "").upper() == "CPV" and c.get("id"):
+                lista = cpv.setdefault(item.get("relatedLot"), [])
+                if c["id"] not in lista:
+                    lista.append(c["id"])
+    salida = []
+    for lote in lotes[:eforms.MAX_LOTES_DETALLE]:
+        importe = _importe_eur(lote.get("value"))
+        salida.append({
+            "lote": num_lote(lote.get("id")),
+            "nombre": lote.get("title"),
+            "descripcion": _recortar(lote.get("description"), eforms.MAX_DESC_LOTE),
+            "cpv": cpv.get(lote.get("id"), []),
+            "importe": importe if importe is not None else importes.get(lote.get("id")),
+        })
+    return salida
+
+
+def parsear_release(payload: dict, **extra) -> Licitacion | None:
     """Traduce un fichero OCDS del servicio a una `Licitacion`.
 
-    `plazo`, `expediente` y los dos importes vienen del eForms del mismo anuncio cuando se
-    ha descargado. El plazo y el Geschäftszeichen no están en el OCDS en absoluto; los
-    importes sí, pero solo en la mitad de los casos en que el eForms los declara. Por eso
-    los de fuera solo RELLENAN: si el OCDS trae la cifra, manda el OCDS, que es la fuente
-    normalizada.
+    `extra` es lo que `eforms.leer` ha sacado del XML del mismo anuncio, cuando se ha
+    descargado. En lo que dan los dos —el valor estimado, el contacto— manda el OCDS, que
+    es la fuente normalizada, y el eForms solo RELLENA. En el resultado manda el eForms,
+    que es el único que dice qué empresa ganó cada lote y contra cuántas.
 
     Todo se pasa al CONSTRUCTOR y no se asigna después, porque asignar después se salta
     `__post_init__` y con él la normalización de fechas y el cálculo de
@@ -330,9 +367,9 @@ def parsear_release(payload: dict, *, plazo: str | None = None,
         clas = item.get("classification") or {}
         if (clas.get("scheme") or "").upper() == "CPV" and clas.get("id"):
             cpv.append(clas["id"])
-        for extra in item.get("additionalClassifications") or []:
-            if (extra.get("scheme") or "").upper() == "CPV" and extra.get("id"):
-                cpv.append(extra["id"])
+        for otra in item.get("additionalClassifications") or []:
+            if (otra.get("scheme") or "").upper() == "CPV" and otra.get("id"):
+                cpv.append(otra["id"])
         direccion = item.get("deliveryAddress") or {}
         nuts = nuts or direccion.get("region")
         lugar = lugar or direccion.get("locality")
@@ -356,11 +393,36 @@ def parsear_release(payload: dict, *, plazo: str | None = None,
         if periodo.get("durationInDays"):
             duraciones.append(periodo["durationInDays"])
 
-    adjudicatario, importe_adj, fecha_adj, todos = _adjudicacion(r)
+    resultados = extra.get("adjudicaciones") or []
+    if not any(a["adjudicatario"] or a["num_ofertas"] is not None for a in resultados):
+        resultados = _adjudicaciones(r) or resultados
+    resumen = resumir_adjudicaciones(resultados)
+    if extra.get("importe_adjudicacion") is not None:
+        resumen["importe_adjudicacion"] = extra["importe_adjudicacion"]
+    if not resumen["adjudicatario"]:
+        resumen["adjudicatario"] = " · ".join(_proveedores(r)) or None
+
     procedimiento = t.get("procurementMethodDetails")
     descripcion = _recortar(t.get("description"), MAX_DESCRIPCION)
 
     estado = _estado(r)
+    # El eForms lo dice sin rodeos: `clos-nw` es que el lote se cerró sin ganador, y
+    # `open-nw`, que todavía no lo hay. Solo si lo dicen TODOS los lotes.
+    codigos = {a["resultado"] for a in extra.get("adjudicaciones") or []}
+    if codigos == {"clos-nw"}:
+        estado = ESTADO_RESUELTA
+    elif codigos == {"open-nw"}:
+        estado = ESTADO_EVALUACION
+    if extra.get("anulado"):
+        estado = ESTADO_ANULADA
+    publicado = hora_berlin(r.get("date"))
+    urls = list(dict.fromkeys(
+        d["url"] for d in (t.get("documents") or []) if d.get("url")))[:MAX_PLIEGOS]
+
+    contacto = ficha_comprador.get("contactPoint") or (r.get("buyer") or {}).get("contactPoint") or {}
+    registro = ficha_comprador.get("id") or (r.get("buyer") or {}).get("id")
+    previas = _vorinformationen(r)
+    detalle_lotes = _detalle_lotes(t, extra.get("importes_lote") or {})
     return Licitacion(
         # Las Markterkundungen (Vorinformationen) van con sufijo de fuente propio, igual
         # que el radar español separa las consultas preliminares. Sirve para tener un
@@ -377,125 +439,68 @@ def parsear_release(payload: dict, *, plazo: str | None = None,
         # El Geschäftszeichen solo está en el eForms, y solo en los anuncios eForms-DE
         # nativos: los relevados desde service.bund.de llegan sin él (medido: 150/150
         # frente a 0/150). Sin él la agrupación no sufre, porque va por `ocid`.
-        expediente=expediente,
+        expediente=extra.get("expediente"),
         organo=organo,
+        nif_organo=eforms.ust_id(registro) or extra.get("nif_organo"),
+        leitweg_id=eforms.leitweg_id(registro) or extra.get("leitweg_id"),
+        nivel_admin=extra.get("nivel_admin"),
+        organo_telefono=eforms.telefono(contacto.get("telephone")) or extra.get("organo_telefono"),
+        organo_email=eforms.correo(contacto.get("email")) or extra.get("organo_email"),
+        organo_web=eforms.web(contacto.get("url")) or extra.get("organo_web"),
+        organo_perfil_url=extra.get("organo_perfil_url"),
         objeto=t.get("title"),
         descripcion=descripcion,
         cpv=cpv,
         # Solo hay una cifra publicada y es el valor estimado; no hay presupuesto base
         # separado como en España. Y solo aparece en el 10 % de los anuncios.
-        valor_estimado=_importe_eur(t.get("value")) or valor_estimado,
+        valor_estimado=_importe_eur(t.get("value")) or extra.get("valor_estimado"),
         procedimiento=PROCEDIMIENTOS.get((procedimiento or "").strip().lower(), procedimiento),
         tipo_contrato=TIPOS_CONTRATO.get(t.get("mainProcurementCategory")),
         estado=estado,
         estado_origen=" ".join(sorted(r.get("tag") or [])) or None,
-        fecha_publicacion=_sin_desplazamiento(r.get("date")),
-        fecha_limite_presentacion=plazo,
-        fecha_actualizacion=_sin_desplazamiento(r.get("date")),
+        fecha_publicacion=publicado,
+        fecha_limite_presentacion=extra.get("plazo"),
+        fecha_actualizacion=publicado,
         nuts=nuts,
         lugar=lugar,
         bundesland=bundesland_desde_nuts(nuts),
         url_detalle=FICHA + r["id"],
-        urls_pliegos=[d["url"] for d in (t.get("documents") or []) if d.get("url")][:MAX_PLIEGOS],
-        lote_num=lotes[0].get("id") if len(lotes) == 1 else None,
+        urls_pliegos=urls,
+        documentos=_documentos(urls),
+        lote_num=num_lote(lotes[0].get("id")) if len(lotes) == 1 else None,
         lote_desc=_recortar(" \n".join(filter(None, (_texto_lote(l) for l in lotes))),
                             MAX_LOTES),
-        adjudicatario=adjudicatario,
-        importe_adjudicacion=importe_adj or importe_adjudicacion,
-        fecha_adjudicacion=fecha_adj,
-        duracion_meses=duracion_a_meses(max(duraciones), "DAY") if duraciones else None,
-        fecha_inicio_ejecucion=_sin_desplazamiento(min(inicios)) if inicios else None,
-        fecha_fin_prevista=_sin_desplazamiento(max(finales)) if finales else None,
+        **resumen,
+        # Solo cuando el anuncio es el del resultado: es la base para estimar cuándo acaba
+        # un contrato del que no se publica la fecha (ver `model.fin_estimado`).
+        fecha_anuncio_adjudicacion=(
+            publicado if estado in (ESTADO_ADJUDICADA, ESTADO_FORMALIZADA) else None),
+        # El eForms da la duración en la unidad en que se escribió («48 MONTH»); el OCDS la
+        # convierte a días.
+        duracion_meses=(extra.get("duracion_meses")
+                        or (duracion_a_meses(max(duraciones), "DAY") if duraciones else None)),
+        fecha_inicio_ejecucion=fecha_real(min(inicios)) if inicios else None,
+        fecha_fin_prevista=fecha_real(max(finales)) if finales else None,
+        sda=extra.get("sda"),
+        peso_precio=extra.get("peso_precio"),
+        peso_tecnico=extra.get("peso_tecnico"),
+        prorroga_texto=extra.get("prorroga_texto"),
+        prorroga_meses=extra.get("prorroga_meses"),
         # Mínimo a conciencia. Volcar el release entero son 5,5 kB por anuncio: sobre dos
         # años de histórico, más de 4 GB de base por una decisión de una línea.
         raw={
             "version": payload.get("version"),
             "tag": r.get("tag"),
             "nuts_origen": origen_nuts,
-            "zuschlagsempfaenger": todos[1:] or None,
+            **({"tipo_anuncio": extra["tipo_anuncio"]} if extra.get("tipo_anuncio") else {}),
+            **({"vorinformation": previas} if previas else {}),
+            **({"criterios": extra["criterios"]} if extra.get("criterios") else {}),
+            **({"lotes": detalle_lotes} if detalle_lotes else {}),
+            # El detalle por lote, cuando la ficha no lo puede contar entero.
+            **({"adjudicaciones": resultados[:MAX_ADJUDICACIONES]}
+               if len(resultados) > 1 else {}),
         },
     )
-
-
-def plazos_y_expedientes(datos: bytes) -> dict[str, dict]:
-    """Del ZIP de eForms saca, por fichero, la fecha límite y el Geschäftszeichen.
-
-    El ZIP mezcla DOS variantes de XML: los eForms-DE nativos (prefijos `cbc:`/`cac:`) y
-    los relevados desde service.bund.de, que llegan con prefijos numerados (`ns8:`,
-    `ns7:`) y con menos contenido. Por eso se recorre comparando el nombre LOCAL de cada
-    etiqueta, sin namespace: comprobado, así se leen las dos. Un parser atado a los
-    prefijos dejaría la mitad de los plazos en NULL sin que fallara nada.
-    """
-    salida: dict[str, dict] = {}
-    with zipfile.ZipFile(io.BytesIO(datos)) as zf:
-        for nombre in sorted(zf.namelist()):
-            if not nombre.lower().endswith(".xml"):
-                continue
-            try:
-                salida[Path(nombre).stem] = _leer_eforms(zf.read(nombre))
-            except (ET.ParseError, KeyError) as exc:
-                log.warning("eForms ilegible en %s: %s", nombre, exc)
-    return salida
-
-
-# Elementos de importe del eForms que NO tienen equivalente en el export OCDS, con el
-# campo del modelo al que corresponde cada uno. La distinción importa: meter un importe de
-# adjudicación en `valor_estimado` haría que la analítica de «baja de adjudicación»
-# comparase una cifra consigo misma y diera siempre cero.
-#
-# Medido sobre un día entero: el OCDS trae importe en el 9 % de los anuncios y el eForms
-# en el 19 %, así que leerlo aquí duplica la cobertura. El 79 % restante no lo publica en
-# ningún sitio, y eso no es un fallo: en Alemania no hay obligación general de publicar el
-# valor estimado, ni sobre ni bajo el umbral.
-IMPORTES_EFORMS = {
-    # BT-27 y los techos de acuerdo marco: lo que se espera gastar.
-    "EstimatedOverallContractAmount": "valor_estimado",
-    "FrameworkMaximumAmount": "valor_estimado",
-    "OverallMaximumFrameworkContractsAmount": "valor_estimado",
-    "MaximumValueAmount": "valor_estimado",
-    # BT-720 y BT-161: lo que de verdad se ha adjudicado.
-    "PayableAmount": "importe_adjudicacion",
-    "TotalAmount": "importe_adjudicacion",
-}
-
-
-def _leer_eforms(datos: bytes) -> dict:
-    fecha = hora = expediente = None
-    importes: dict[str, float] = {}
-    pila: list[str] = []
-    for evento, elemento in ET.iterparse(io.BytesIO(datos), events=("start", "end")):
-        etiqueta = elemento.tag.rsplit("}", 1)[-1]
-        if evento == "start":
-            pila.append(etiqueta)
-            continue
-        # BT-131: el plazo de presentación. La fecha y la hora llegan en dos elementos.
-        if len(pila) >= 2 and pila[-2] == "TenderSubmissionDeadlinePeriod":
-            if etiqueta == "EndDate" and fecha is None:
-                fecha = _sin_desplazamiento(elemento.text)
-            elif etiqueta == "EndTime" and hora is None:
-                hora = _sin_desplazamiento(elemento.text)
-        # BT-22: el Geschäftszeichen, que es el número de expediente del comprador.
-        elif (len(pila) >= 2 and pila[-2] == "ProcurementProject" and etiqueta == "ID"
-              and expediente is None and (elemento.text or "").strip()):
-            expediente = elemento.text.strip()
-        elif etiqueta in IMPORTES_EFORMS and (elemento.text or "").strip():
-            # La moneda va como atributo. Si no es euro se descarta, por lo mismo que en
-            # el OCDS: un número sin su moneda en una columna que después se suma y se
-            # ordena es la forma más barata de que la analítica mienta.
-            if (elemento.get("currencyID") or "EUR").upper() == "EUR":
-                try:
-                    valor = float(elemento.text)
-                except ValueError:
-                    valor = 0.0
-                if valor > 0:
-                    campo = IMPORTES_EFORMS[etiqueta]
-                    # El mayor de los que declara: un anuncio con lotes publica el techo
-                    # del contrato y además el de cada lote, y lo que interesa es el
-                    # tamaño de la operación, no el del lote más pequeño.
-                    importes[campo] = max(importes.get(campo, 0.0), valor)
-        pila.pop()
-    plazo = f"{fecha}T{hora}" if fecha and hora else fecha
-    return {"plazo": plazo, "expediente": expediente, **importes}
 
 
 class FuenteOeffentlicheVergabe:
@@ -516,7 +521,7 @@ class FuenteOeffentlicheVergabe:
 
     nombre = "oeffentlichevergabe"
 
-    def __init__(self, *, con_eforms: bool = False, meses_atras: int | None = None,
+    def __init__(self, *, con_eforms: bool = True, meses_atras: int | None = None,
                  dias_ventana: int = 30, dias_primera_vez: int = 7,
                  dir_cache: Path | None = None, hoy: date | None = None) -> None:
         self.con_eforms = con_eforms
@@ -526,6 +531,7 @@ class FuenteOeffentlicheVergabe:
         self.dir_cache = Path(dir_cache) if dir_cache else rutas.CACHE
         self._hoy = hoy
         self._cursor_nuevo: str | None = None
+        self._ultimo_publicado: str | None = None
 
     # -- utilidades -------------------------------------------------------------------
 
@@ -541,60 +547,87 @@ class FuenteOeffentlicheVergabe:
     def cursor_nuevo(self) -> str | None:
         return self._cursor_nuevo
 
+    def frescura(self) -> str | None:
+        """La fecha del anuncio más reciente de los que ha traído esta ingesta.
+
+        Con eso `consultas.salud` distingue una búsqueda sin novedades de una fuente que
+        lleva días sin publicar. None si no ha llegado ninguno: entonces `pipeline` mira el
+        último que hay guardado.
+        """
+        return self._ultimo_publicado
+
     def _url(self, parametro: str, valor: str) -> str:
         return f"{BASE}?{parametro}={valor}"
 
-    def _traer(self, parametro: str, valor: str, formato: str) -> bytes:
-        """Descarga un tramo y lo deja en la caché. Todo lo descargable está cerrado."""
+    def _traer(self, parametro: str, valor: str, formato: str) -> Path:
+        """Descarga un tramo y lo deja en la caché. Todo lo descargable está cerrado.
+
+        Devuelve el fichero y no su contenido: el eForms de un mes son unos 150 MB."""
         destino = self.dir_cache / f"ov_{formato}_{valor}.zip"
         if destino.exists() and zipfile.is_zipfile(destino):
-            return destino.read_bytes()
+            return destino
         # Resetear los contadores antes de cada descarga: sin esto la barra se queda
         # enseñando «fichero 1398 de 1398» al 100% durante toda la descarga siguiente,
         # que desde fuera se ve igual que una aplicación colgada.
         progreso.subtarea(0, 0)
         net.descargar_a_fichero(self._url(parametro, valor), destino,
                                 cabeceras={"Accept": ACEPTA[formato]})
-        return destino.read_bytes()
+        return destino
+
+    def _abrir_eforms(self, parametro: str, valor: str) -> zipfile.ZipFile | None:
+        if not self.con_eforms:
+            return None
+        try:
+            return zipfile.ZipFile(self._traer(parametro, valor, "eforms"))
+        except (net.ErrorRed, zipfile.BadZipFile, OSError) as exc:
+            # Sin plazos se puede vivir —la ficha sale sin fecha de cierre—; sin el cuerpo
+            # no. Así que esto avisa y sigue en vez de tumbar el tramo.
+            log.warning("%s: Die eForms von %s ließen sich nicht laden (%s)",
+                        self.nombre, valor, exc)
+            return None
+
+    def _leer_eforms(self, zf: zipfile.ZipFile | None, nombre: str) -> dict:
+        """Lo que el eForms del mismo anuncio sabe y el OCDS no. Un XML ilegible no se
+        lleva la ficha por delante."""
+        if zf is None:
+            return {}
+        try:
+            return eforms.leer(zf.read(f"{Path(nombre).stem}.xml"))
+        except KeyError:
+            return {}
+        except (ET.ParseError, zipfile.BadZipFile, ValueError) as exc:
+            log.warning("%s: unlesbares eForms in %s: %s", self.nombre, nombre, exc)
+            return {}
 
     def _tramo(self, parametro: str, valor: str) -> Iterator[Licitacion]:
         """Un día o un mes: descarga, cruza con el eForms si toca, y va soltando fichas."""
-        datos = self._traer(parametro, valor, "ocds")
-        extra: dict[str, dict] = {}
-        if self.con_eforms:
-            try:
-                extra = plazos_y_expedientes(self._traer(parametro, valor, "eforms"))
-            except (net.ErrorRed, zipfile.BadZipFile, OSError) as exc:
-                # Sin plazos se puede vivir —la ficha sale sin fecha de cierre—; sin el
-                # cuerpo no. Así que esto avisa y sigue en vez de tumbar el tramo.
-                log.warning("%s: no se han podido traer los plazos de %s (%s)",
-                            self.nombre, valor, exc)
-
-        with zipfile.ZipFile(io.BytesIO(datos)) as zf:
-            # ORDENADOS. Un mismo anuncio aparece en el mismo ZIP con la versión 01 y la
-            # 02 —medido: 126 casos en un mes— y con el orden de archivo la 01 puede
-            # procesarse después de la 02. La última escritura gana, así que en la base
-            # quedaría la versión vieja, con su estado y su plazo obsoletos, y con la
-            # huella «correcta» según esa versión vieja: no se volvería a corregir.
-            nombres = sorted(n for n in zf.namelist() if n.lower().endswith(".json"))
-            progreso.subtarea(0, len(nombres))
-            for i, nombre in enumerate(nombres, 1):
-                progreso.subtarea(i, len(nombres))
-                try:
-                    payload = json.loads(zf.read(nombre))
-                except (json.JSONDecodeError, KeyError) as exc:
-                    log.warning("%s: %s ilegible (%s)", self.nombre, nombre, exc)
-                    continue
-                datos_extra = extra.get(Path(nombre).stem, {})
-                lic = parsear_release(
-                    payload,
-                    plazo=datos_extra.get("plazo"),
-                    expediente=datos_extra.get("expediente"),
-                    valor_estimado=datos_extra.get("valor_estimado"),
-                    importe_adjudicacion=datos_extra.get("importe_adjudicacion"),
-                )
-                if lic is not None:
+        ocds = self._traer(parametro, valor, "ocds")
+        xml = self._abrir_eforms(parametro, valor)
+        try:
+            with zipfile.ZipFile(ocds) as zf:
+                # ORDENADOS. Un mismo anuncio aparece en el mismo ZIP con la versión 01 y la
+                # 02 —medido: 126 casos en un mes— y con el orden de archivo la 01 puede
+                # procesarse después de la 02. La última escritura gana, así que en la base
+                # quedaría la versión vieja, con su estado y su plazo obsoletos, y con la
+                # huella «correcta» según esa versión vieja: no se volvería a corregir.
+                nombres = sorted(n for n in zf.namelist() if n.lower().endswith(".json"))
+                progreso.subtarea(0, len(nombres))
+                for i, nombre in enumerate(nombres, 1):
+                    progreso.subtarea(i, len(nombres))
+                    try:
+                        payload = json.loads(zf.read(nombre))
+                    except (json.JSONDecodeError, KeyError) as exc:
+                        log.warning("%s: %s unlesbar (%s)", self.nombre, nombre, exc)
+                        continue
+                    lic = parsear_release(payload, **self._leer_eforms(xml, nombre))
+                    if lic is None:
+                        continue
+                    if (lic.fecha_publicacion or "") > (self._ultimo_publicado or ""):
+                        self._ultimo_publicado = lic.fecha_publicacion
                     yield lic
+        finally:
+            if xml is not None:
+                xml.close()
 
     # -- el contrato de `Fuente` -------------------------------------------------------
 
@@ -651,15 +684,15 @@ class FuenteOeffentlicheVergabe:
                 exitos += 1
             except (net.ErrorRed, zipfile.BadZipFile, OSError) as exc:
                 if isinstance(exc, net.ErrorRed) and exc.codigo == 404:
-                    log.info("%s: no hay nada publicado en %s", self.nombre, mes)
+                    log.info("%s: nichts veröffentlicht in %s", self.nombre, mes)
                     exitos += 1
                     continue
-                log.warning("%s: %s falló (%s); se sigue con los demás meses",
+                log.warning("%s: %s fehlgeschlagen (%s); weiter mit den übrigen Monaten",
                             self.nombre, mes, exc)
                 fallos.append(mes)
         if fallos and not exitos:
             raise net.ErrorRed(
-                f"ningún mes de {anio} se ha podido traer: {', '.join(fallos)}"
+                f"Kein Monat von {anio} ließ sich laden: {', '.join(fallos)}"
             )
         # Si este año llega hasta el mes en curso, el histórico ha traído TODO lo
         # publicado hasta ayer, así que puede dejar el cursor puesto. En una fuente donde

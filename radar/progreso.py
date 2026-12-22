@@ -1,7 +1,7 @@
 """Indicador de actividad en la terminal: qué está haciendo la ingesta ahora.
 
 Por qué existe: la ingesta se pasa la mayor parte del tiempo esperando a que
-conteste PLACSP —timeout de 120 s y hasta cuatro intentos por URL, con esperas
+conteste el servidor —timeout de 120 s y hasta cuatro intentos por URL, con esperas
 de 2, 4 y 8 s entre medias— y durante ese rato no imprimía absolutamente nada.
 Desde fuera es indistinguible de un cuelgue, y quien lanza start.command acaba
 matando con Ctrl+C una descarga que iba bien.
@@ -13,7 +13,7 @@ socket y no puede imprimir nada por su cuenta.
 
 Con terminal (stdout es un TTY) pinta una sola línea que se sobrescribe:
 
-    ⠹ etapa 3/4 · placsp:agregadas · el histórico de 2025 (año 2 de 3) · descargando 84,2 MB/133,0 MB (63%) a 1,4 MB/s · 2.950 fichas · 1m 12s
+    ⠹ Schritt 2/2 · oeffentlichevergabe · August 2026 (Monat 2 von 24) · descargando 84,2 MB/133,0 MB (63%) mit 1,4 MB/s · 2.950 Datensätze · 1m 12s
 
 Cuando la salida es un fichero —la tarea de cada mañana escribe en
 data/ingest.log— no hay repintado posible, así que suelta una línea cada 30 s.
@@ -84,7 +84,7 @@ def _ritmo(bytes_por_s: float) -> str:
 
 
 # Las FASES son marcadores, no texto. Se comparan por prefijo aquí, en `net.py` y en
-# `web/app.js` (que decide con ellas si pinta barra de descarga o barra indeterminada).
+# `web/js/` (que decide con ellas si pinta barra de descarga o barra indeterminada).
 # Traducirlas no da un error: deja la barra de descarga muerta y nadie se entera. Por eso
 # van como constantes y en un idioma que ya no se toca.
 FASE_CONECTANDO = "conectando"
@@ -94,6 +94,33 @@ FASE_REANUDANDO = "descargando, reanudando"
 FASE_ZIP = "leyendo el zip"
 FASE_FALLO = "falló el intento"
 FASE_PROCESANDO = "procesando"
+FASES_DE_ESPERA = (FASE_FALLO, FASE_RECONECTANDO)
+
+# Lo que se anuncia como «fuente» cuando ya no se descarga nada y se trabaja con la base.
+# La pantalla de arranque lo reconoce por el principio del texto (`web/js/arranque.js`).
+FUENTE_EVALUANDO = "Auswertung läuft"
+FUENTE_TEMAS = "Themen werden zugeordnet"
+FUENTES_EN_LOCAL = (FUENTE_EVALUANDO, FUENTE_TEMAS)
+
+
+# Cómo se dice cada una en la línea de la terminal. La más larga va delante: «descargando,
+# reanudando» también empieza por «descargando».
+_FASES_LEGIBLES = (
+    (FASE_REANUDANDO, "Download wird fortgesetzt"),
+    (FASE_DESCARGANDO, "Download"),
+    (FASE_CONECTANDO, "verbinde"),
+    (FASE_RECONECTANDO, "verbinde neu"),
+    (FASE_ZIP, "ZIP wird gelesen"),
+    (FASE_FALLO, "fehlgeschlagen, Versuch"),
+    (FASE_PROCESANDO, "Verarbeitung"),
+)
+
+
+def _fase_legible(fase: str) -> str:
+    for marca, texto in _FASES_LEGIBLES:
+        if fase.startswith(marca):
+            return texto + fase[len(marca):]
+    return fase
 
 
 class _Indicador:
@@ -108,6 +135,7 @@ class _Indicador:
         self._salida = sys.stdout
         self._tty = False
         self._pintada = False
+        self._mudo = False
         self._rueda = itertools.cycle(RUEDA)
 
         self._inicio = 0.0
@@ -143,6 +171,11 @@ class _Indicador:
         self._fichas = 0
         self._subtarea = 0
         self._subtareas = 0
+        # Cuándo cambió por última vez algo de lo que cuenta: bytes, fichas, fase... Es lo
+        # que distingue «va lento» de «se ha quedado clavado», y lo que mira el vigilante
+        # (`vigilante.py`). El reloj de `segundos` no entra: avanza aunque nada se mueva.
+        self._huella: tuple = ()
+        self._ultimo_avance = 0.0
 
     # -- ciclo de vida ----------------------------------------------------
 
@@ -162,6 +195,9 @@ class _Indicador:
             self._inicio = time.monotonic()
             self._ultimo_log = self._inicio
             self._ultimo_estado = 0.0  # que el primer tic publique ya
+            self._ultimo_avance = self._inicio
+            self._huella = ()
+            self._mudo = False
             self._parada.clear()
             self._hilo = threading.Thread(
                 target=self._bucle, name="progreso", daemon=True
@@ -196,13 +232,13 @@ class _Indicador:
 
     def etapa(self, numero: int, total: int, etiqueta: str = "",
               coste: str = "", detalle: str = "") -> None:
-        """Etapa de la carga inicial: «2 de 3, histórico de plataformas agregadas».
+        """Etapa de la carga inicial: «2 de 2, Zwei Jahre Historie».
 
         Es lo único que da una idea de cuánto queda en total, porque el avance dentro
         de una fuente no dice nada de las que vienen después.
 
         `coste` y `detalle` son los textos que ya describen cada etapa en
-        `ETAPAS_PRIMERA_CARGA` («unos 5 GB de descarga y 15 min de proceso»). Se guardan
+        `ETAPAS_PRIMERA_CARGA` («rund 3,3 GB Download…»). Se guardan
         para que la aplicación pueda decir que la espera es larga *por diseño*: es la
         diferencia entre parecer colgada y parecer ocupada.
         """
@@ -216,7 +252,7 @@ class _Indicador:
     def fuente(self, nombre: str, titulo: str = "") -> None:
         """Empieza una fuente nueva: reinicia los contadores de esta etapa.
 
-        `titulo` es el nombre de la fuente en castellano, para la interfaz;
+        `titulo` es el nombre de la fuente en alemán, para la interfaz;
         `nombre` es el técnico, que es el que sirve para buscar en el log.
         """
         with self._cerrojo:
@@ -233,9 +269,9 @@ class _Indicador:
             self._subtareas = 0
 
     def tarea(self, texto: str) -> None:
-        """Qué trozo de la fuente se está haciendo: «histórico de 2025 (año 2 de 3)».
+        """Qué trozo de la fuente se está haciendo: «Historie 2025 (Jahr 2 von 3)».
 
-        Sin esto, la etapa más larga —tres años de la Plataforma del Estado— se ve
+        Sin esto, la etapa más larga —dos años de histórico— se ve
         desde fuera como una sola cosa interminable, sin manera de saber por dónde va.
         """
         self._tarea = texto
@@ -293,6 +329,27 @@ class _Indicador:
         transcurrido = time.monotonic() - self._t_bytes
         return self._bytes_medidos / transcurrido if transcurrido > 0.5 else 0.0
 
+    def _anotar_avance(self, ahora: float) -> None:
+        """Si algo de lo que cuenta ha cambiado desde el último tic, eso es avanzar.
+
+        Se compara en el tic y no en cada `sumar_bytes()` porque esos son el camino
+        caliente: una tupla cada décima de segundo no se nota; una por trozo de 64 kB, sí.
+        """
+        huella = (self._etapa, self._fuente, self._tarea, self._fase, self._paginas,
+                  self._bytes, self._fichas, self._subtarea)
+        if huella != self._huella:
+            self._huella = huella
+            self._ultimo_avance = ahora
+
+    def sin_avance(self) -> float:
+        """Segundos desde el último avance. 0 si no hay indicador en marcha."""
+        hilo = self._hilo
+        if hilo is None or not hilo.is_alive():
+            # Sin hilo nadie anota el avance, y la cifra solo crecería: mejor no decir
+            # nada que acusar de atasco a una ingesta que no se está mirando.
+            return 0.0
+        return max(0.0, time.monotonic() - self._ultimo_avance)
+
     # -- pintado ----------------------------------------------------------
 
     def limpiar(self) -> None:
@@ -319,8 +376,8 @@ class _Indicador:
         if self._paginas:
             partes.append(f"S. {self._paginas}")
         if self._fase:
-            fase = self._fase
-            if self._bytes and fase.startswith(FASE_DESCARGANDO):
+            fase = _fase_legible(self._fase)
+            if self._bytes and self._fase.startswith(FASE_DESCARGANDO):
                 if self._bytes_total:
                     pct = 100 * self._bytes / self._bytes_total
                     fase += f" {_tam(self._bytes)}/{_tam(self._bytes_total)} ({pct:.0f}%)"
@@ -413,6 +470,9 @@ class _Indicador:
             "subtareas": self._subtareas,
             "fichas": self._fichas,
             "segundos": round(time.monotonic() - self._inicio, 1),
+            # Cuánto lleva sin moverse nada. Con esto la aplicación puede decir «va
+            # lento» o «parece atascada» sin adivinarlo comparando instantáneas.
+            "sin_avance": round(self.sin_avance(), 1),
             # El mismo texto que se ve en la terminal, para que la aplicación no
             # tenga que recomponerlo y las dos cuenten lo mismo.
             "resumen": self._resumen(),
@@ -445,8 +505,11 @@ class _Indicador:
                 self._tic()
             except (OSError, ValueError):
                 # La terminal se ha cerrado debajo. Callar es mejor que reventar
-                # la ingesta por no poder pintar una línea decorativa.
-                return
+                # la ingesta por no poder pintar una línea decorativa. Pero solo se deja
+                # de PINTAR: el hilo sigue, porque también es el que anota el avance y
+                # publica la instantánea. Si muriera aquí, el vigilante vería la ingesta
+                # parada para siempre y la abortaría por haber cerrado una ventana.
+                self._mudo = True
             # Sin terminal basta con despertarse una vez por segundo: quien
             # decide si toca escribir es `_tic` comparando contra INTERVALO_LOG.
             self._parada.wait(
@@ -462,9 +525,13 @@ class _Indicador:
             # segundo plano no hay terminal que mirar, y es justo entonces cuando la
             # aplicación necesita la instantánea.
             ahora = time.monotonic()
+            self._anotar_avance(ahora)
             if ahora - self._ultimo_estado >= INTERVALO_ESTADO:
                 self._ultimo_estado = ahora
                 self._publicar()
+
+            if self._mudo:
+                return
 
             if self._tty:
                 # Se recorta al ancho de la terminal: si la línea envuelve, el \r
@@ -506,6 +573,7 @@ tarea = _IND.tarea
 fase = _IND.fase
 subtarea = _IND.subtarea
 instantanea = _IND.instantanea
+sin_avance = _IND.sin_avance
 procesando = _IND.procesando
 pagina = _IND.pagina
 fichas = _IND.fichas

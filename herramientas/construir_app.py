@@ -12,7 +12,8 @@ un `Info.plist`, un binario y un icono dentro, y eso se monta con la biblioteca 
                     publicar una versión, no en cada compilación.
     --forzar        recompila aunque el .app ya esté en la versión correcta.
     --zip           deja un «Ausschreibungsradar X.Y.Z.zip» para adjuntar a la
-                    release, y dice su SHA-256 para poner en las notas.
+                    release, y dice su SHA-256 (que NO va en las notas: ver
+                    `comprimir_para_release`).
 
 Quien no tenga `swiftc` no necesita nada de esto: el script usa el binario prefabricado
 del repositorio y monta el bundle igual.
@@ -59,7 +60,16 @@ DENTRO_DEL_BUNDLE = (
     "web",
     "config/certs",
     "config/suchprofile.beispiel.json",
+    # Lo abre el menú «Hilfe».
+    "README.md",
+    # La lista del equipo, que se publica a propósito con `radar.py compartir-perfiles`.
+    # `config/suchprofile.json`, el fichero de trabajo de cada uno, NO entra nunca.
+    "config/suchprofile.team.json",
 )
+
+# De lo anterior, lo que puede faltar sin que la app deje de montarse. La lista del equipo
+# solo existe cuando alguien la ha compartido; sin ella se arranca con la plantilla.
+OPCIONALES = ("config/suchprofile.team.json",)
 
 # Lo que NO se copia aunque cuelgue de las carpetas de arriba.
 NO_COPIAR = ("__pycache__", ".DS_Store", ".pyc")
@@ -90,7 +100,7 @@ def version_del_proyecto() -> str:
     for linea in init.read_text(encoding="utf-8").splitlines():
         if linea.startswith("__version__"):
             return linea.split("=", 1)[1].strip().strip("\"'")
-    raise SystemExit(f"No encuentro __version__ en {init}")
+    raise SystemExit(f"__version__ nicht gefunden in {init}")
 
 
 def hay(programa: str) -> bool:
@@ -120,7 +130,7 @@ def _correr(orden: list[str], que: str) -> None:
     r = subprocess.run(orden, capture_output=True, text=True)
     if r.returncode != 0:
         detalle = (r.stderr or r.stdout or "").strip()
-        raise SystemExit(f"Falló {que}:\n{detalle[:2000]}")
+        raise SystemExit(f"Fehlgeschlagen – {que}:\n{detalle[:2000]}")
 
 
 def construir_icono(destino: Path) -> None:
@@ -130,7 +140,8 @@ def construir_icono(destino: Path) -> None:
     diez PNG binarios, y no hace falta ninguna herramienta de diseño para retocarlo.
     """
     if not (hay("sips") and hay("iconutil")):
-        raise SystemExit("Hacen falta `sips` e `iconutil`; esto solo se monta en macOS.")
+        raise SystemExit("`sips` und `iconutil` fehlen; die App lässt sich nur unter "
+                         "macOS bauen.")
 
     conjunto = destino.parent / "Radar.iconset"
     if conjunto.exists():
@@ -140,9 +151,9 @@ def construir_icono(destino: Path) -> None:
         _correr(["sips", "-s", "format", "png",
                  "--resampleHeightWidth", str(px), str(px),
                  str(ICONO_SVG), "--out", str(conjunto / f"{nombre}.png")],
-                f"rasterizar el icono a {px} px")
+                f"Symbol auf {px} px rastern")
     _correr(["iconutil", "-c", "icns", str(conjunto), "-o", str(destino)],
-            "empaquetar el .icns")
+            ".icns-Datei packen")
     shutil.rmtree(conjunto)
 
 
@@ -171,14 +182,14 @@ def compilar(destino: Path, universal: bool = True) -> str:
             if r.returncode == 0:
                 hechas.append(salida)
             elif arco == "arm64":
-                raise SystemExit(f"Falló la compilación:\n{(r.stderr or '')[:2000]}")
+                raise SystemExit(f"Kompilieren fehlgeschlagen:\n{(r.stderr or '')[:2000]}")
 
         if len(hechas) > 1:
             _correr(["lipo", "-create", *map(str, hechas), "-output", str(destino)],
-                    "unir las dos arquitecturas")
-            return "compilado universal (arm64 + x86_64)"
+                    "beide Architekturen zusammenführen")
+            return "universell kompiliert (arm64 + x86_64)"
         shutil.copy2(hechas[0], destino)
-        return "compilado solo para arm64 (la pasada de x86_64 no salió)"
+        return "nur für arm64 kompiliert (ohne x86_64)"
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -195,7 +206,9 @@ def copiar_el_programa(recursos: Path) -> list[str]:
     for rel in DENTRO_DEL_BUNDLE:
         origen = RAIZ / rel
         if not origen.exists():
-            raise SystemExit(f"Falta {rel}, que tiene que ir dentro de la app.")
+            if rel in OPCIONALES:
+                continue
+            raise SystemExit(f"{rel} fehlt, muss aber in der App enthalten sein.")
         destino = recursos / rel
         destino.parent.mkdir(parents=True, exist_ok=True)
         if origen.is_dir():
@@ -217,6 +230,10 @@ def escribir_plist(contents: Path, version: str) -> None:
         "CFBundleExecutable": EJECUTABLE,
         "CFBundleIconFile": "AppIcon",
         "CFBundlePackageType": "APPL",
+        # Sin esto macOS da por hecho que la app está en inglés, y el panel de guardar el
+        # PDF sale con «Save As» y «Cancel» en un Mac en alemán.
+        "CFBundleDevelopmentRegion": "de",
+        "CFBundleLocalizations": ["de"],
         "CFBundleShortVersionString": version,
         "CFBundleVersion": version,
         "LSMinimumSystemVersion": MINIMO_MACOS,
@@ -244,22 +261,19 @@ def comprimir_para_release(version: str) -> Path:
 
     Se imprime también el SHA-256 del fichero, que este sí es estable: lo subes tú.
 
-    ⚠️ Pero NO lo pongas en las notas de la release. `actualizacion._sha_publicado()`
-    barre el cuerpo de la release buscando cualquier palabra de 64 dígitos hexadecimales,
-    y lo que compara contra ella no es este adjunto: es el `zipball_url`, el zip del
-    código fuente que GitHub genera al vuelo desde el tag y cuya suma puede cambiar sin
-    que cambie una línea. Un hash en las notas deja a todo el que actualiza desde el
-    código con un «no coincide con el SHA-256 publicado» y sin actualización.
-
-    El sitio del hash es un adjunto aparte, `<nombre>.zip.sha256`: se publica igual, se
-    puede comprobar igual, y no lo lee el actualizador.
+    ⚠️ Pero NO lo pongas en las notas de la release. La versión 1.0.0 de este radar barre
+    el cuerpo de la release buscando cualquier palabra de 64 dígitos hexadecimales, y la
+    compara con el `zipball_url` —el zip del código fuente, que GitHub genera al vuelo
+    desde el tag—, no con este adjunto. Un hash en las notas deja a quien siga en esa
+    versión sin poder actualizar. Y no hace falta: el actualizador de ahora comprueba la
+    app contra el `digest` que calcula GitHub al subir el adjunto.
     """
     destino = RAIZ / f"Ausschreibungsradar {version}.zip"
     destino.unlink(missing_ok=True)
     if not hay("ditto"):
-        raise SystemExit("Hace falta `ditto`, que viene con macOS.")
+        raise SystemExit("`ditto` fehlt; das Programm gehört zu macOS.")
     _correr(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent",
-             str(DESTINO), str(destino)], "comprimir el .app")
+             str(DESTINO), str(destino)], "App zippen")
     return destino
 
 
@@ -274,25 +288,26 @@ def version_instalada() -> str | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="Monta la app de macOS.")
+    p = argparse.ArgumentParser(description="Baut die macOS-App.")
     p.add_argument("--prefabricar", action="store_true",
-                   help="copia el binario compilado a macos/prefabricado/ (al publicar)")
+                   help="kopiert das kompilierte Binary nach macos/prefabricado/ "
+                        "(vor einer Veröffentlichung)")
     p.add_argument("--forzar", action="store_true",
-                   help="recompila aunque el .app ya esté en la versión correcta")
+                   help="baut neu, auch wenn die App schon die richtige Version hat")
     p.add_argument("--solo-arm64", action="store_true",
-                   help="no intenta la pasada de Intel")
+                   help="lässt die Intel-Variante aus")
     p.add_argument("--zip", action="store_true",
-                   help="deja un .zip del .app listo para adjuntar a la release")
+                   help="legt ein ZIP der App für die Veröffentlichung an")
     args = p.parse_args(argv)
 
     if sys.platform != "darwin":
-        print("Esto solo se monta en macOS.", file=sys.stderr)
+        print("Die App lässt sich nur unter macOS bauen.", file=sys.stderr)
         return 1
 
     version = version_del_proyecto()
     if not args.forzar and version_instalada() == version:
-        print(f"«{DESTINO.name}» ya está en la versión {version}. "
-              "Usa --forzar para recompilar igualmente.")
+        print(f"„{DESTINO.name}“ hat bereits Version {version}. "
+              "Mit --forzar wird trotzdem neu gebaut.")
         return 0
 
     if DESTINO.exists():
@@ -317,60 +332,88 @@ def main(argv: list[str] | None = None) -> int:
             # mejor una app que funciona con el binario del repositorio que ninguna.
             if not (PREFABRICADO / EJECUTABLE).exists():
                 raise
-            notas.append(f"la compilación falló ({str(exc)[:120]}); "
-                         "se usa el binario prefabricado")
+            notas.append(f"Kompilieren fehlgeschlagen ({str(exc)[:120]}); "
+                         "das vorkompilierte Binary wird verwendet")
         if compilado and args.prefabricar:
             PREFABRICADO.mkdir(parents=True, exist_ok=True)
             shutil.copy2(binario, PREFABRICADO / EJECUTABLE)
-            notas.append("binario copiado a macos/prefabricado/")
+            notas.append("Binary nach macos/prefabricado/ kopiert")
     if not compilado:
         listo = PREFABRICADO / EJECUTABLE
         if not listo.exists():
-            print("Este Mac no compila Swift y no hay binario prefabricado, así que no "
-                  "puedo montar la app.\n\n"
-                  "Opciones:\n"
-                  "  · Instala las herramientas de línea de órdenes de Apple, que es "
-                  "una sola vez:\n"
+            print("Dieser Mac kann kein Swift kompilieren, und ein vorkompiliertes "
+                  "Binary fehlt.\nDie App lässt sich so nicht bauen.\n\n"
+                  "Möglichkeiten:\n"
+                  "  · Installiere einmalig die Befehlszeilenwerkzeuge von Apple:\n"
                   "        xcode-select --install\n"
-                  "  · O usa start.command, que hace lo mismo sin la ventana propia.",
+                  "  · Oder nimm start.command: Das tut dasselbe, nur ohne eigenes "
+                  "Fenster.",
                   file=sys.stderr)
             return 1
         shutil.copy2(listo, binario)
-        if "prefabricado" not in " ".join(notas):
-            notas.append("usado el binario prefabricado (este Mac no compila Swift)")
+        if "vorkompiliert" not in " ".join(notas):
+            notas.append("vorkompiliertes Binary verwendet (dieser Mac kann kein Swift "
+                         "kompilieren)")
     binario.chmod(0o755)
 
     construir_icono(recursos / "AppIcon.icns")
     metidos = copiar_el_programa(recursos)
-    notas.append("dentro: " + ", ".join(metidos))
+    notas.append("enthalten: " + ", ".join(metidos))
     escribir_plist(contents, version)
 
     # Firma ad hoc. Sin ella, macOS mata el proceso al abrirlo en algunos equipos y el
     # mensaje que sale no dice que sea por la firma.
     if hay("codesign"):
-        _correr(["codesign", "--force", "--sign", "-", str(DESTINO)], "firmar el bundle")
-        notas.append("firmado ad hoc")
+        _correr(["codesign", "--force", "--sign", "-", str(DESTINO)], "App signieren")
+        notas.append("ad hoc signiert")
 
     if args.zip:
         paquete = comprimir_para_release(version)
         sha = hashlib.sha256(paquete.read_bytes()).hexdigest()
-        notas.append(f"comprimido: {paquete.name} "
+        notas.append(f"gezippt: {paquete.name} "
                      f"({paquete.stat().st_size // 1024} KB)")
-        notas.append(f"sha256: {sha}")
+        notas.append(f"SHA-256: {sha} (nicht in die Release-Notes schreiben)")
 
-    print(f"OK · {DESTINO.name} · versión {version}")
+    print(f"OK · {DESTINO.name} · Version {version}")
     for n in notas:
         print(f"  · {n}")
     tam = sum(f.stat().st_size for f in DESTINO.rglob("*") if f.is_file()) // 1024
-    print(f"\nSon {tam} KB y se lleva el programa dentro: se puede arrastrar a "
-          "Aplicaciones,\ncomprimir y mandar. Lo único que hace falta en el otro Mac es "
-          "Python 3.9+.\n\n"
-          "Los datos de cada uno —la base, el triaje, los términos— van a\n"
-          "~/Library/Application Support/Ausschreibungsradar, no dentro de la app.\n\n"
-          "Ojo: esta copia lleva la PLANTILLA de términos de búsqueda, no los tuyos. Si\n"
-          "quieres que un compañero arranque con los tuyos, mándale aparte tu\n"
-          "config/suchprofile.json.")
+    print(f"\n{tam} KB, das Programm ist enthalten: Du kannst die App in den Ordner "
+          "„Programme“\nziehen, zippen und verschicken. Der andere Mac braucht nur "
+          "Python 3.9 oder neuer.\n\n"
+          "Persönliche Daten (Datenbank, Bearbeitungsstatus, Suchbegriffe) liegen in\n"
+          "~/Library/Application Support/Ausschreibungsradar, nicht in der App.\n")
+    if "config/suchprofile.team.json" in metidos:
+        print("Das Team-Suchprofil (config/suchprofile.team.json) ist enthalten: Wer die "
+              "App\nöffnet, startet mit diesen Suchbegriffen.")
+    else:
+        print("Ein Team-Suchprofil gibt es noch nicht: Wer die App öffnet, startet mit "
+              "der\nVorlage (config/suchprofile.beispiel.json). So gibst du deine "
+              "Suchbegriffe weiter:\n"
+              "  python3 radar.py compartir-perfiles")
+    aviso = aviso_terminos_sin_compartir()
+    if aviso:
+        print(f"\n{aviso}")
     return 0
+
+
+def aviso_terminos_sin_compartir() -> str | None:
+    """Si tus términos han cambiado desde la última vez que los compartiste.
+
+    Lo que viaja es `suchprofile.team.json`, no tu `suchprofile.json`: si se te olvida
+    compartirlos, los compañeros reciben la lista de la vez anterior. Se avisa y no se
+    copia solo porque publicar tus términos para todos tiene que ser una decisión.
+    """
+    propio = RAIZ / "config" / "suchprofile.json"
+    equipo = RAIZ / "config" / "suchprofile.team.json"
+    if not propio.exists() or not equipo.exists():
+        return None
+    if propio.read_text(encoding="utf-8") == equipo.read_text(encoding="utf-8"):
+        return None
+    return ("Achtung: Deine Suchbegriffe (config/suchprofile.json) weichen vom "
+            "Team-Suchprofil ab.\nWenn das Team deine bekommen soll, führ vor der "
+            "Veröffentlichung das hier aus:\n"
+            "  python3 radar.py compartir-perfiles")
 
 
 if __name__ == "__main__":

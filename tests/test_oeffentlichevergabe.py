@@ -21,10 +21,8 @@ from pathlib import Path
 from unittest import mock
 
 from radar import net, progreso
-from radar.sources import oeffentlichevergabe as ov
-from radar.sources.oeffentlichevergabe import (
-    FuenteOeffentlicheVergabe, parsear_release, plazos_y_expedientes,
-)
+from radar.sources import eforms
+from radar.sources.oeffentlichevergabe import FuenteOeffentlicheVergabe, parsear_release
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -44,6 +42,18 @@ class TestParseo(unittest.TestCase):
         for nombre, lic in self.lics.items():
             with self.subTest(caso=nombre):
                 self.assertIsNotNone(lic)
+
+    def test_apunta_de_que_vorinformation_dice_venir(self):
+        """BT-125, para enlazarlas (`radar/enlaces.py`). Con el número de TED no se puede:
+        aquí no hay ningún anuncio que se llame así."""
+        payload = json.loads(json.dumps(next(iter(self.casos.values()))))
+        uuid = "3a9c9e5e-29d0-4894-8647-7f7d7172fec4"
+        payload["releases"][0]["relatedProcesses"] = [
+            {"relationship": ["planning"], "scheme": "ocid", "identifier": "384770-2026"},
+            {"relationship": ["planning"], "scheme": "ocid", "identifier": uuid + "-01"}]
+        self.assertEqual(parsear_release(payload).raw["vorinformation"], [uuid])
+        payload["releases"][0]["relatedProcesses"].pop()
+        self.assertNotIn("vorinformation", parsear_release(payload).raw)
 
     def test_los_campos_que_decide_un_comercial_en_diez_segundos(self):
         lic = self.lics["tender completo (CPV + documentos + lotes + importe)"]
@@ -87,14 +97,13 @@ class TestParseo(unittest.TestCase):
         self.assertEqual(self.lics["sin tag (relevado de service.bund.de)"].estado,
                          "vergeben")
 
-    def test_el_adjudicatario_es_uno_solo_aunque_haya_veinte(self):
-        """Un acuerdo marco se adjudica a muchas empresas. `consultas.competencia()`
-        agrupa por la cadena exacta, así que un «A · B» sería un proveedor fantasma
-        distinto de «A» y el ranking se llenaría de basura."""
+    def test_en_un_acuerdo_marco_salen_todas_las_ganadoras(self):
+        """Van unidas con « · », que es como las separa `consultas.empresas_en` para los
+        rankings. Quedarse con la primera escondía a las otras diecinueve."""
         lic = self.lics["adjudicación con VARIOS proveedores (acuerdo marco)"]
-        self.assertTrue(lic.adjudicatario)
-        self.assertNotIn(" · ", lic.adjudicatario)
-        self.assertTrue(lic.raw.get("zuschlagsempfaenger"), "el resto se guarda en raw")
+        nombres = lic.adjudicatario.split(" · ")
+        self.assertGreater(len(nombres), 1)
+        self.assertEqual(len(nombres), len(set(nombres)))
 
     def test_un_importe_en_otra_moneda_no_se_guarda_como_si_fueran_euros(self):
         """Solo uno de cada 1.788 viene en otra moneda, pero un número sin su moneda en
@@ -121,7 +130,7 @@ class TestParseo(unittest.TestCase):
         más de 4 GB de base por una decisión de una línea."""
         for nombre, lic in self.lics.items():
             with self.subTest(caso=nombre):
-                self.assertLess(len(json.dumps(lic.raw, ensure_ascii=False)), 1000)
+                self.assertLess(len(json.dumps(lic.raw, ensure_ascii=False)), 6000)
 
     def test_un_payload_vacio_no_revienta(self):
         self.assertIsNone(parsear_release({}))
@@ -140,7 +149,7 @@ class TestEForms(unittest.TestCase):
     """
 
     def _leer(self, nombre):
-        return ov._leer_eforms((FIXTURES / nombre).read_bytes())
+        return eforms.leer((FIXTURES / nombre).read_bytes())
 
     def test_el_plazo_sale_del_eforms_nativo(self):
         self.assertEqual(self._leer("ov_eforms_estandar.xml")["plazo"],
@@ -164,18 +173,7 @@ class TestEForms(unittest.TestCase):
         self.assertEqual(self._leer("ov_eforms_estandar.xml")["expediente"], "MPE 09/2026")
 
     def test_el_relevado_no_trae_geschaeftszeichen_y_no_se_inventa(self):
-        self.assertIsNone(self._leer("ov_eforms_relevado.xml")["expediente"])
-
-    def test_se_cruza_por_nombre_de_fichero(self):
-        """Los nombres coinciden exactamente entre los dos formatos —comprobado sobre un
-        día entero: 857 y 857, cero huérfanos— así que no hay que interpretar ids."""
-        buffer = io.BytesIO()
-        with zipfile.ZipFile(buffer, "w") as zf:
-            zf.writestr("abc-01.xml", (FIXTURES / "ov_eforms_estandar.xml").read_bytes())
-            zf.writestr("123-1.xml", (FIXTURES / "ov_eforms_relevado.xml").read_bytes())
-        datos = plazos_y_expedientes(buffer.getvalue())
-        self.assertEqual(set(datos), {"abc-01", "123-1"})
-        self.assertTrue(all(d["plazo"] for d in datos.values()))
+        self.assertIsNone(self._leer("ov_eforms_relevado.xml").get("expediente"))
 
 
 def zip_ocds(*pares) -> bytes:
@@ -192,6 +190,15 @@ def zip_ocds(*pares) -> bytes:
     return buffer.getvalue()
 
 
+def zip_eforms() -> bytes:
+    """Los dos sabores de XML, con los nombres de los JSON a los que acompañan."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as zf:
+        zf.writestr("a-01.xml", (FIXTURES / "ov_eforms_estandar.xml").read_bytes())
+        zf.writestr("x-01.xml", (FIXTURES / "ov_eforms_relevado.xml").read_bytes())
+    return buffer.getvalue()
+
+
 class BaseTramos(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -201,12 +208,16 @@ class BaseTramos(unittest.TestCase):
 
     def _fuente(self, **kwargs):
         kwargs.setdefault("hoy", date(2026, 9, 17))
+        kwargs.setdefault("con_eforms", False)
         return FuenteOeffentlicheVergabe(dir_cache=self.cache, **kwargs)
 
     def _bajar_a_fichero(self, url, destino, **kwargs):
         self.pedidos.append(url)
         destino.parent.mkdir(parents=True, exist_ok=True)
-        destino.write_bytes(zip_ocds(("a-01.json", "Awareness-Plattform")))
+        if "Accept" in (kwargs.get("cabeceras") or {}) and "eforms" in kwargs["cabeceras"]["Accept"]:
+            destino.write_bytes(zip_eforms())
+        else:
+            destino.write_bytes(zip_ocds(("a-01.json", "Awareness-Plattform")))
         return destino
 
     def _descargar(self, url, **kwargs):
@@ -367,8 +378,34 @@ class TestProgreso(BaseTramos):
         self.assertIn((1, 1), llamadas, "y luego cuenta con total conocido")
 
 
-if __name__ == "__main__":
-    unittest.main()
+class TestCruceDeFormatos(BaseTramos):
+    def test_se_cruza_por_nombre_de_fichero(self):
+        """Los nombres coinciden exactamente entre los dos formatos —comprobado sobre un
+        día entero: 1.180 y 1.180, cero huérfanos— así que no hay que interpretar ids."""
+        f = self._fuente(con_eforms=True)
+        (lic,) = self._consumir(f._tramo("pubDay", "2026-09-16"))
+        self.assertEqual(lic.expediente, "MPE 09/2026")
+        self.assertEqual(lic.fecha_limite_presentacion, "2026-10-20T12:00:00")
+        self.assertEqual(len(self.pedidos), 2, "uno por formato")
+
+    def test_sin_eforms_la_ficha_sale_igual_pero_sin_plazo(self):
+        def solo_ocds(url, destino, **kwargs):
+            if "eforms" in kwargs["cabeceras"]["Accept"]:
+                raise net.ErrorRed("caído")
+            return self._bajar_a_fichero(url, destino)
+
+        f = self._fuente(con_eforms=True)
+        with mock.patch.object(net, "descargar_a_fichero", solo_ocds), \
+             self.assertLogs("radar.sources.oeffentlichevergabe", "WARNING"):
+            (lic,) = list(f._tramo("pubDay", "2026-09-16"))
+        self.assertEqual(lic.objeto, "Awareness-Plattform")
+        self.assertIsNone(lic.fecha_limite_presentacion)
+
+    def test_la_frescura_es_la_del_anuncio_mas_reciente(self):
+        f = self._fuente()
+        self.assertIsNone(f.frescura())
+        self._consumir(f._tramo("pubDay", "2026-09-16"))
+        self.assertEqual(f.frescura()[:10], "2026-08-01")
 
 
 class TestImportesDelEForms(unittest.TestCase):
@@ -378,18 +415,12 @@ class TestImportesDelEForms(unittest.TestCase):
     general de publicar el valor estimado."""
 
     def _leer(self, nombre):
-        return ov._leer_eforms((FIXTURES / nombre).read_bytes())
+        return eforms.leer((FIXTURES / nombre).read_bytes())
 
     def test_lo_que_declara_el_eforms_se_recoge(self):
         datos = self._leer("ov_eforms_estandar.xml")
         alguno = datos.get("valor_estimado") or datos.get("importe_adjudicacion")
         self.assertTrue(alguno is None or alguno > 0)
-
-    def test_un_valor_estimado_no_se_confunde_con_uno_de_adjudicacion(self):
-        """Si se mezclaran, la analítica de «Preisabschlag» compararía una cifra consigo
-        misma y daría siempre cero."""
-        self.assertEqual(ov.IMPORTES_EFORMS["EstimatedOverallContractAmount"], "valor_estimado")
-        self.assertEqual(ov.IMPORTES_EFORMS["PayableAmount"], "importe_adjudicacion")
 
     def test_el_ocds_manda_sobre_el_eforms(self):
         """El de fuera solo RELLENA: el OCDS es la fuente normalizada."""
@@ -409,7 +440,243 @@ class TestImportesDelEForms(unittest.TestCase):
         lic = parsear_release(payload, valor_estimado=250000.0)
         self.assertEqual(lic.valor_estimado, 250000.0)
 
+    @staticmethod
+    def _con_valor(importe, moneda="EUR"):
+        return eforms.leer(f"""<ContractNotice><ProcurementProject><RequestedTenderTotal>
+            <EstimatedOverallContractAmount currencyID="{moneda}">{importe}</EstimatedOverallContractAmount>
+            </RequestedTenderTotal></ProcurementProject></ContractNotice>""".encode())
+
     def test_una_moneda_que_no_es_euro_se_descarta(self):
-        import io as _io
-        xml = ('<X xmlns="urn:x"><PayableAmount currencyID="USD">50000</PayableAmount></X>')
-        self.assertIsNone(ov._leer_eforms(xml.encode()).get("importe_adjudicacion"))
+        self.assertEqual(self._con_valor(50000)["valor_estimado"], 50000)
+        self.assertNotIn("valor_estimado", self._con_valor(50000, "USD"))
+
+    def test_un_importe_de_relleno_no_es_un_importe(self):
+        """El formulario obliga a poner una cifra, y quien no la quiere publicar escribe 0,
+        0,01 o 1. En un día, 160 de 830 importes eran uno de esos tres."""
+        for relleno in ("0", "0.01", "1.00"):
+            with self.subTest(importe=relleno):
+                self.assertNotIn("valor_estimado", self._con_valor(relleno))
+        payload = {"releases": [{"id": "x", "tag": ["tender"], "tender": {
+            "title": "t", "value": {"amount": 1, "currency": "EUR"}}}]}
+        self.assertIsNone(parsear_release(payload).valor_estimado)
+
+
+def aviso(cuerpo: str, raiz: str = "ContractNotice") -> dict:
+    return eforms.leer(f"<{raiz}>{cuerpo}</{raiz}>".encode())
+
+
+def lote(cuerpo: str, numero: str = "LOT-0001") -> str:
+    return f"<ProcurementProjectLot><ID>{numero}</ID>{cuerpo}</ProcurementProjectLot>"
+
+
+class TestPlazo(unittest.TestCase):
+    def test_con_teilnahmewettbewerb_manda_la_solicitud_de_participacion(self):
+        """Lo primero que vence es el Teilnahmeantrag: cuando se abre el plazo de ofertas,
+        quien no lo presentó ya está fuera."""
+        datos = aviso(lote("""<TenderingProcess>
+            <TenderSubmissionDeadlinePeriod><EndDate>2027-03-01+01:00</EndDate>
+              <EndTime>12:00:00+01:00</EndTime></TenderSubmissionDeadlinePeriod>
+            <ParticipationRequestReceptionPeriod><EndDate>2027-01-25+01:00</EndDate>
+              <EndTime>10:00:00+01:00</EndTime></ParticipationRequestReceptionPeriod>
+            </TenderingProcess>"""))
+        self.assertEqual(datos["plazo"], "2027-01-25T10:00:00")
+
+    def test_con_varios_lotes_el_mas_temprano(self):
+        def con(dia):
+            return (f"<TenderingProcess><TenderSubmissionDeadlinePeriod><EndDate>{dia}</EndDate>"
+                    "</TenderSubmissionDeadlinePeriod></TenderingProcess>")
+        datos = aviso(lote(con("2027-02-10")) + lote(con("2027-02-03"), "LOT-0002"))
+        self.assertEqual(datos["plazo"], "2027-02-03")
+
+
+class TestCriterios(unittest.TestCase):
+    @staticmethod
+    def _criterio(tipo, peso=None, unidad="per-exa"):
+        parametro = "" if peso is None else f"""<UBLExtensions><AwardCriterionParameter>
+            <ParameterCode listName="number-weight">{unidad}</ParameterCode>
+            <ParameterNumeric>{peso}</ParameterNumeric></AwardCriterionParameter></UBLExtensions>"""
+        return (f"<SubordinateAwardingCriterion>{parametro}"
+                f"<AwardingCriterionTypeCode>{tipo}</AwardingCriterionTypeCode>"
+                f"<Name>{tipo}</Name></SubordinateAwardingCriterion>")
+
+    def _leer(self, *criterios):
+        return aviso(lote("<TenderingTerms><AwardingTerms><AwardingCriterion>"
+                          + "".join(criterios)
+                          + "</AwardingCriterion></AwardingTerms></TenderingTerms>"))
+
+    def test_porcentajes(self):
+        datos = self._leer(self._criterio("price", 40), self._criterio("quality", 60))
+        self.assertEqual((datos["peso_precio"], datos["peso_tecnico"]), (40, 60))
+
+    def test_los_puntos_se_reparten_sobre_su_total(self):
+        datos = self._leer(self._criterio("cost", 20, "poi-exa"),
+                           self._criterio("quality", 60, "poi-exa"))
+        self.assertEqual((datos["peso_precio"], datos["peso_tecnico"]), (25, 75))
+
+    def test_solo_el_precio_es_un_cien_por_cien_aunque_no_lleve_peso(self):
+        self.assertEqual(self._leer(self._criterio("price"))["peso_precio"], 100)
+
+    def test_un_orden_de_importancia_no_es_un_peso(self):
+        datos = self._leer(self._criterio("price", 1, "ord-imp"),
+                           self._criterio("quality", 2, "ord-imp"))
+        self.assertNotIn("peso_precio", datos)
+        self.assertEqual(len(datos["criterios"]), 2)
+
+
+RESULTADO = """<UBLExtensions><NoticeResult>
+  <TotalAmount currencyID="EUR">300000</TotalAmount>
+  <LotResult><ID>RES-0001</ID><TenderResultCode>selec-w</TenderResultCode>
+    <LotTender><ID>TEN-0001</ID></LotTender><LotTender><ID>TEN-0002</ID></LotTender>
+    <LowerTenderAmount currencyID="EUR">90000</LowerTenderAmount>
+    <ReceivedSubmissionsStatistics><StatisticsCode>tenders</StatisticsCode>
+      <StatisticsNumeric>4</StatisticsNumeric></ReceivedSubmissionsStatistics>
+    <ReceivedSubmissionsStatistics><StatisticsCode>t-sme</StatisticsCode>
+      <StatisticsNumeric>3</StatisticsNumeric></ReceivedSubmissionsStatistics>
+    <SettledContract><ID>CON-0001</ID></SettledContract>
+    <TenderLot><ID>LOT-0001</ID></TenderLot></LotResult>
+  <LotResult><ID>RES-0002</ID><TenderResultCode>clos-nw</TenderResultCode>
+    <TenderLot><ID>LOT-0002</ID></TenderLot></LotResult>
+  <LotTender><ID>TEN-0001</ID><LegalMonetaryTotal>
+    <PayableAmount currencyID="EUR">100000</PayableAmount></LegalMonetaryTotal>
+    <TenderingParty><ID>TPA-0001</ID></TenderingParty></LotTender>
+  <LotTender><ID>TEN-0002</ID><LegalMonetaryTotal>
+    <PayableAmount currencyID="EUR">150000</PayableAmount></LegalMonetaryTotal>
+    <TenderingParty><ID>TPA-0002</ID></TenderingParty></LotTender>
+  <SettledContract><ID>CON-0001</ID><IssueDate>2026-12-01+01:00</IssueDate>
+    <LotTender><ID>TEN-0001</ID></LotTender></SettledContract>
+  <TenderingParty><ID>TPA-0001</ID><Tenderer><ID>ORG-0002</ID></Tenderer>
+    <Tenderer><ID>ORG-0003</ID></Tenderer></TenderingParty>
+  <TenderingParty><ID>TPA-0002</ID><Tenderer><ID>ORG-0004</ID></Tenderer></TenderingParty>
+</NoticeResult><Organizations>
+  <Organization><Company><CompanySizeCode>small</CompanySizeCode>
+    <PartyIdentification><ID>ORG-0002</ID></PartyIdentification>
+    <PartyName><Name>Alpha GmbH</Name></PartyName>
+    <PartyLegalEntity><CompanyID>USt.-ID DE 329 214 156</CompanyID></PartyLegalEntity></Company></Organization>
+  <Organization><Company><PartyIdentification><ID>ORG-0003</ID></PartyIdentification>
+    <PartyName><Name>Beta AG</Name></PartyName>
+    <PartyLegalEntity><CompanyID>keine Angabe</CompanyID></PartyLegalEntity></Company></Organization>
+  <Organization><Company><PartyIdentification><ID>ORG-0004</ID></PartyIdentification>
+    <PartyName><Name>Verlierer KG</Name></PartyName></Company></Organization>
+</Organizations></UBLExtensions><NoticeTypeCode>can-standard</NoticeTypeCode>"""
+
+
+class TestResultado(unittest.TestCase):
+    """Quién gana cada lote, por cuánto y contra cuántos: cuatro listas que se señalan."""
+
+    def setUp(self):
+        self.datos = aviso(RESULTADO, "ContractAwardNotice")
+
+    def test_gana_quien_tiene_contrato_y_no_todo_el_que_oferto(self):
+        uno, dos = self.datos["adjudicaciones"]
+        self.assertEqual(uno["adjudicatario"], "Alpha GmbH · Beta AG", "una Bietergemeinschaft")
+        self.assertEqual(uno["nif_adjudicatario"], "DE329214156")
+        self.assertEqual((uno["num_ofertas"], uno["ofertas_pyme"]), (4, 3))
+        self.assertTrue(uno["pyme_ganadora"])
+        self.assertEqual((uno["lote"], uno["importe"], uno["formalizacion"]),
+                         ("1", 100000, "2026-12-01"))
+        self.assertIsNone(dos["adjudicatario"])
+
+    def test_el_importe_es_el_de_los_lotes_adjudicados(self):
+        self.assertEqual(self.datos["importe_adjudicacion"], 100000)
+
+    def test_llega_entero_a_la_ficha(self):
+        payload = {"releases": [{"id": "x", "ocid": "ocds-x", "tag": ["award"],
+                                 "date": "2026-12-16T00:00:00+01:00", "contracts": [{"id": "c"}],
+                                 "tender": {"title": "t"}}]}
+        lic = parsear_release(payload, **self.datos)
+        self.assertEqual(lic.estado, "vergeben")
+        self.assertEqual(lic.adjudicatario, "Alpha GmbH · Beta AG")
+        self.assertEqual(lic.fecha_formalizacion[:10], "2026-12-01")
+        self.assertEqual(len(lic.raw["adjudicaciones"]), 2)
+
+    def test_todos_los_lotes_cerrados_sin_ganador_es_una_aufhebung(self):
+        payload = {"releases": [{"id": "x", "tag": ["award"], "tender": {"title": "t"}}]}
+        sin = [a for a in self.datos["adjudicaciones"] if a["resultado"] == "clos-nw"]
+        self.assertEqual(parsear_release(payload, adjudicaciones=sin).estado, "aufgehoben")
+
+
+class TestAnulacion(unittest.TestCase):
+    PAYLOAD = {"releases": [{"id": "x", "tag": ["tender"], "tender": {"title": "t"}}]}
+
+    def test_una_correccion_que_cancela_retira_el_anuncio(self):
+        datos = aviso("<Changes><ChangeReason><ReasonCode>cancel</ReasonCode></ChangeReason></Changes>")
+        self.assertEqual(parsear_release(self.PAYLOAD, **datos).estado, "zurueckgezogen")
+
+    def test_una_correccion_cualquiera_no(self):
+        datos = aviso("<Changes><ChangeReason><ReasonCode>cor-buy</ReasonCode></ChangeReason></Changes>")
+        self.assertEqual(parsear_release(self.PAYLOAD, **datos).estado, "veroeffentlicht")
+
+    def test_terminated_indicator_no_es_una_cancelacion(self):
+        """BT-756 dice que se cierra la convocatoria abierta con una Vorinformation. En un
+        día real 47 adjudicaciones correctas lo llevaban a `true`."""
+        datos = aviso("<TenderingProcess><TerminatedIndicator>true</TerminatedIndicator>"
+                      "</TenderingProcess>", "ContractAwardNotice")
+        self.assertFalse(datos["anulado"])
+
+
+class TestLimpieza(unittest.TestCase):
+    def test_ust_id(self):
+        for crudo in ("DE329214156", "DE 811335517", "USt.-ID DE329214156",
+                      "UStID. DE309397839", "DE-129515865", "USt-ID: DE 158 840 613"):
+            with self.subTest(crudo=crudo):
+                self.assertRegex(eforms.ust_id(crudo), r"^DE\d{9}$")
+        for basura in ("keine Angabe", "---", "N.N.", "000", "999999", "entfällt", "t:022894990",
+                       "0a9ea480-08e4-4ab6-bf12-d722d0ad54b6", "05515-03004-07", "K. Angaben"):
+            with self.subTest(basura=basura):
+                self.assertIsNone(eforms.ust_id(basura))
+
+    def test_leitweg_id(self):
+        for crudo, bueno in (("0204: 991-1405-10", "991-1405-10"), ("08-A9866-40",) * 2,
+                             ("05515-03004-07",) * 2, ("991-02380-92",) * 2):
+            with self.subTest(crudo=crudo):
+                self.assertEqual(eforms.leitweg_id(crudo), bueno)
+        for basura in ("DE164242157", "022894990", "0a9ea480-08e4-4ab6-bf12-d722d0ad54b6",
+                       "HRB 19047 B", "06151 12-6603"):
+            with self.subTest(basura=basura):
+                self.assertIsNone(eforms.leitweg_id(basura))
+
+    def test_la_firma_en_utc_es_el_dia_siguiente_en_berlin(self):
+        """El OCDS da «2026-12-14T23:00:00.000Z» para un contrato firmado el 15."""
+        self.assertEqual(eforms.hora_berlin("2026-12-14T23:00:00.000Z"), "2026-12-15T00:00:00")
+        self.assertEqual(eforms.hora_berlin("2026-07-14T22:00:00Z"), "2026-07-15T00:00:00")
+        self.assertEqual(eforms.hora_berlin("2026-12-15+01:00"), "2026-12-15")
+
+    def test_la_fecha_de_relleno_del_formulario_no_es_una_fecha(self):
+        self.assertIsNone(eforms.fecha_real("2000-01-01+01:00"))
+
+    def test_numero_de_lote(self):
+        self.assertEqual(eforms.num_lote("LOT-0003"), "3")
+        self.assertIsNone(eforms.num_lote("LOT-0000"), "es la forma de decir que no hay lotes")
+
+
+class TestProrrogaYDuracion(unittest.TestCase):
+    def test_la_verlaengerungsoption_con_sus_veces(self):
+        datos = aviso(lote("""<ProcurementProject><PlannedPeriod>
+            <DurationMeasure unitCode="MONTH">24</DurationMeasure></PlannedPeriod>
+            <ContractExtension><MaximumNumberNumeric>2</MaximumNumberNumeric><Renewal><Period>
+            <Description>Zweimalige Verlängerung um jeweils 12 Monate</Description>
+            </Period></Renewal></ContractExtension></ProcurementProject>"""))
+        self.assertEqual(datos["duracion_meses"], 24)
+        self.assertEqual(datos["prorroga_meses"], 24)
+
+    def test_cero_veces_no_es_una_prorroga(self):
+        datos = aviso(lote("""<ProcurementProject><ContractExtension>
+            <MaximumNumberNumeric>0</MaximumNumberNumeric></ContractExtension></ProcurementProject>"""))
+        self.assertNotIn("prorroga_texto", datos)
+
+
+class TestDbs(unittest.TestCase):
+    @staticmethod
+    def _con(codigo):
+        return aviso(lote("<TenderingProcess><ContractingSystem><ContractingSystemTypeCode "
+                          f'listName="dps-usage">{codigo}</ContractingSystemTypeCode>'
+                          "</ContractingSystem></TenderingProcess>"))
+
+    def test_lo_dice_el_anuncio(self):
+        self.assertTrue(self._con("dps-list")["sda"])
+        self.assertFalse(self._con("none")["sda"])
+        self.assertNotIn("sda", aviso(""), "si no lo dice, decide el título")
+
+
+if __name__ == "__main__":
+    unittest.main()

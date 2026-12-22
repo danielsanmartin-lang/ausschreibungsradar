@@ -7,8 +7,9 @@ una o dos veces al año, o cuando una fuente empiece a dar CERTIFICATE_VERIFY_FA
     pip install --upgrade certifi
     python3 herramientas/regenerar_ca_bundle.py
 
-Comprueba que las tres raíces de la administración española siguen presentes y
-aborta si falta alguna, porque su ausencia rompe PLACSP de forma silenciosa.
+Comprueba que las dos raíces de Let's Encrypt, con las que se firman
+oeffentlichevergabe.de y su API, siguen presentes y aborta si falta alguna, porque su
+ausencia rompe la descarga de forma silenciosa.
 """
 
 from __future__ import annotations
@@ -23,10 +24,9 @@ RAIZ = pathlib.Path(__file__).resolve().parent.parent
 DESTINO = RAIZ / "config" / "certs" / "ca-bundle.pem"
 
 # Deben coincidir con radar/net.py: HUELLAS_ESPERADAS
-RAICES_ES = {
-    "554153b13d2cf9ddb753bfbe1a4e0ae08d0aa4187058fe60a2b862b2e4b87bcb": "AC RAIZ FNMT-RCM SERVIDORES SEGUROS",
-    "ebc5570c29018c4d67b1aa127baf12f703b4611ebc17b7dab5573894179b93fa": "AC RAIZ FNMT-RCM",
-    "2530cc8e98321502bad96f9b1fba1b099e2d299e0f4548bb914f363bc0d4531f": "Izenpe.com",
+RAICES = {
+    "96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6": "ISRG Root X1",
+    "69729b8e15a86efc177a57afb7171dfc64add28c2fca8cf1507e34453ccb1470": "ISRG Root X2",
 }
 
 
@@ -47,18 +47,19 @@ def main() -> int:
     try:
         import certifi
     except ImportError:
-        print("Falta certifi. Instálalo con: pip install certifi", file=sys.stderr)
+        print("certifi fehlt. Installiere es mit: pip install certifi", file=sys.stderr)
         return 1
 
     contenido = pathlib.Path(certifi.where()).read_text(encoding="utf-8")
     presentes = huellas(contenido)
 
-    faltan = [n for fp, n in RAICES_ES.items() if fp not in presentes]
+    faltan = [n for fp, n in RAICES.items() if fp not in presentes]
     if faltan:
         print(
-            "ABORTADO: el almacén de origen no incluye estas raíces españolas:\n  - "
+            "ABGEBROCHEN: Im Mozilla-Zertifikatsspeicher fehlen diese Stammzertifikate:\n  - "
             + "\n  - ".join(faltan)
-            + "\nSin ellas PLACSP fallaría el handshake TLS. No se sobrescribe el bundle.",
+            + "\nOhne sie scheitert die Verbindung zu oeffentlichevergabe.de. "
+            "Das Bundle bleibt unverändert.",
             file=sys.stderr,
         )
         return 1
@@ -67,11 +68,10 @@ def main() -> int:
     cabecera = (
         "# Bundle de CAs raíz para ausschreibungsradar.\n"
         "#\n"
-        "# Origen: almacén de CAs de Mozilla (paquete certifi), que SÍ incluye las\n"
-        "# raíces españolas que faltan en el almacén de macOS/OpenSSL:\n"
-        "#   - AC RAIZ FNMT-RCM SERVIDORES SEGUROS  (necesaria para PLACSP)\n"
-        "#   - AC RAIZ FNMT-RCM\n"
-        "#   - Izenpe.com                            (necesaria para euskadi.eus)\n"
+        "# Origen: almacén de CAs de Mozilla (paquete certifi). Las raíces que no pueden\n"
+        "# faltar son las de Let's Encrypt, que firman oeffentlichevergabe.de:\n"
+        "#   - ISRG Root X1\n"
+        "#   - ISRG Root X2\n"
         "#\n"
         "# Se empaqueta completo a propósito: los intérpretes de Python instalados\n"
         "# desde python.org suelen venir SIN raíces cargadas, así que depender del\n"
@@ -81,10 +81,10 @@ def main() -> int:
         f"# Generado: {datetime.date.today().isoformat()}  ·  certifi {version}\n"
         "# Regenerar: python3 herramientas/regenerar_ca_bundle.py\n\n"
     )
-    DESTINO.write_text(cabecera + contenido)
+    DESTINO.write_text(cabecera + contenido, encoding="utf-8")
     n = contenido.count("-----BEGIN CERTIFICATE-----")
-    print(f"OK · {DESTINO.relative_to(RAIZ)} · {n} certificados · {DESTINO.stat().st_size // 1024} KB")
-    print("Raíces españolas verificadas: " + ", ".join(RAICES_ES.values()))
+    print(f"OK · {DESTINO.relative_to(RAIZ)} · {n} Zertifikate · {DESTINO.stat().st_size // 1024} KB")
+    print("Geprüfte Stammzertifikate: " + ", ".join(RAICES.values()))
     return 0
 
 

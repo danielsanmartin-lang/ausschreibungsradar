@@ -1,7 +1,7 @@
 """Modelo normalizado de una licitación, común a todas las fuentes.
 
-Cada conector traduce su formato nativo (ATOM CODICE, JSON de TED, Socrata) a esta
-misma forma. Los campos son los que un comercial necesita para decidir en diez
+Cada conector traduce su formato nativo (OCDS y eForms del Bekanntmachungsservice, JSON
+de TED) a esta misma forma. Los campos son los que un comercial necesita para decidir en diez
 segundos si merece la pena, más lo necesario para detectar cambios de estado.
 """
 
@@ -50,7 +50,7 @@ def _fecha_iso(valor) -> str | None:
     s = str(valor).strip()
     if not s:
         return None
-    # Socrata: 2026-03-13T13:00:00.000 · TED/CODICE: 2026-03-13T13:00:00+01:00
+    # Con milisegundos: 2026-03-13T13:00:00.000 · TED/eForms: 2026-03-13T13:00:00+01:00
     s = s.replace("Z", "+00:00")
     for patron in (
         "%Y-%m-%dT%H:%M:%S.%f",
@@ -112,10 +112,95 @@ def normalizar(texto: str | None) -> str:
     return re.sub(r"\s+", " ", sin_acentos)
 
 
+def componer_texto_reglas(objeto: str | None, descripcion: str | None,
+                          lote_desc: str | None) -> str:
+    """El texto sobre el que corren las reglas (ver `Licitacion.texto_reglas`).
+
+    Vive fuera de la clase porque `db.rellenar_texto_reglas` lo recompone desde las
+    columnas de la base y tiene que salir idéntico.
+    """
+    return " \n".join(p for p in (objeto, descripcion, lote_desc) if p)
+
+
+# Dynamische Beschaffungssysteme (DBS); por dentro, `sda`. Un DBS no es un pliego con plazo:
+# es una lista abierta de proveedores admitidos a la que se puede pedir entrar mientras esté
+# vigente, y la fecha que publica en el campo del plazo es el fin de esa vigencia. Sin
+# distinguirlo, la bandeja enseñaba «cierra dentro de 543 días» como si fuera un concurso.
+#
+# La señal buena es la del eForms (`ContractingSystemTypeCode[dps-usage]`, BT-766, ver
+# `sources/oeffentlichevergabe.py`), que la trae casi siempre. Para lo que llega sin eForms
+# o por TED queda el título, y solo si EMPIEZA por el DBS: «Dynamisches Beschaffungssystem
+# für IT-Dienstleistungen», «Einrichtung eines dynamischen Beschaffungssystems…». Los
+# Einzelaufträge que salen de uno también lo nombran, pero detrás de lo que compran, y esos
+# sí tienen un plazo de verdad.
+_SDA_SIGLA = re.compile(r"\b(?:dbs|dps)\b")
+_SDA_TEXTO = re.compile(
+    r"\bdynamisch\w* (?:elektronisch\w* )?beschaffungs ?system\w*"
+    r"|\bdynamic purchasing system")
+# Lo único que puede ir delante: verbos de crear el sistema, artículos y el número del
+# procedimiento («2026-014:», «ZV-2025/14 -»).
+_SDA_DELANTE = frozenset("""
+    einrichtung errichtung aufbau etablierung einfuhrung betrieb schaffung verlangerung
+    neuauflage fortfuhrung bekanntmachung ausschreibung teilnahmewettbewerb zulassung
+    aufnahme und zur zum fur in das die der des dem den ein eine eines einem einen einer
+    neues neuen neuer offenes offenen eu weites europaweites von eu
+""".split())
+# Lo que delata un Einzelauftrag aunque el título empiece por el DBS: «DBS Drucksachen –
+# Einzelauftrag 12», «Dynamisches Beschaffungssystem Reinigung, Abruf 3».
+_SDA_BASADO = re.compile(
+    r"\b(einzel(?:auftr|abruf|vergabe|ausschreib|wettbewerb)|abruf|miniwettbewerb"
+    r"|konkret|innerhalb|auf (?:der )?(?:grundlage|basis))|\bkategorie \d")
+# Un DBS admite solicitudes durante años; un Einzelauftrag, unas semanas. Con menos margen
+# que esto entre publicación y fin de plazo, el título solo no basta.
+DIAS_MINIMOS_SDA = 90
+# Cuántos caracteres detrás del DBS se mira si dice «Einzelauftrag», «Kategorie 2»…
+VENTANA_BASADO_SDA = 40
+# Con un año o más de plazo, basta con que el título nombre el DBS en cualquier sitio:
+# ningún Einzelauftrag admite ofertas durante un año.
+DIAS_SDA_SEGURO = 365
+_SDA_SIGLA_MAYUSCULAS = re.compile(r"\b(?:DBS|DPS)\b")
+
+
+def parece_sda(objeto: str | None, procedimiento: str | None = None,
+               publicacion: str | None = None, limite: str | None = None) -> bool:
+    """Si el título dice que la ficha ES un dynamisches Beschaffungssystem."""
+    if not objeto:
+        return False
+    if procedimiento and "einzelauftrag" in normalizar(procedimiento):
+        return False
+    margen = None
+    if publicacion and limite:
+        try:
+            margen = (datetime.fromisoformat(limite[:10])
+                      - datetime.fromisoformat(publicacion[:10])).days
+        except ValueError:
+            margen = None
+        if margen is not None and margen < DIAS_MINIMOS_SDA:
+            return False
+    norm = normalizar(objeto)
+    if (margen is not None and margen >= DIAS_SDA_SEGURO
+            and (_SDA_TEXTO.search(norm) or _SDA_SIGLA_MAYUSCULAS.search(objeto))):
+        return True
+    m = _SDA_TEXTO.search(norm)
+    if m is None:
+        # La sigla sola no basta: «DBS» también es Datenbanksystem, y sin el margen de
+        # arriba no hay nada que lo aclare.
+        return False
+    sigla = _SDA_SIGLA.search(norm)
+    if sigla and _SDA_SIGLA_MAYUSCULAS.search(objeto) and sigla.start() < m.start():
+        m = sigla
+    # Lo de «Einzelauftrag» solo cerca del DBS: el propio DBS puede acabar explicando que de
+    # él saldrán Einzelaufträge.
+    if _SDA_BASADO.search(norm[:m.end() + VENTANA_BASADO_SDA]):
+        return False
+    delante = re.findall(r"[a-z0-9]+", norm[:m.start()])
+    return all(p in _SDA_DELANTE or any(c.isdigit() for c in p) for p in delante)
+
+
 def titulo_util_ted(titulo: str | None) -> str:
     """Quita el prefijo genérico de los títulos de TED.
 
-    TED titula «España – <etiqueta del CPV> – <título real>», y los dos primeros
+    TED titula «Deutschland – <etiqueta del CPV> – <título real>», y los dos primeros
     tramos son idénticos en cientos de anuncios. Usar el título completo para
     agrupar fusionaba licitaciones que no tienen nada que ver: se midieron 247
     grupos con objetos distintos metidos en el mismo saco, lo que **ocultaba**
@@ -134,7 +219,7 @@ def titulo_util_ted(titulo: str | None) -> str:
 def duracion_a_meses(valor, unidad: str | None) -> float | None:
     """Convierte una duración a meses. La unidad NO es opcional interpretarla.
 
-    PLACSP usa `unitCode` con `MON`, `DAY` y `ANN`; TED usa `MONTH` y `YEAR`. Un «48»
+    El eForms usa `unitCode` con `MONTH`, `DAY`, `WEEK` y `YEAR`, y el OCDS da días. Un «48»
     sin mirar la unidad son cuatro años o mes y medio, así que si la unidad no se
     reconoce se asume meses —de largo la más frecuente— y nunca días.
     """
@@ -147,11 +232,11 @@ def duracion_a_meses(valor, unidad: str | None) -> float | None:
     if n <= 0:
         return None
     u = (unidad or "").strip().upper()
-    if u in ("DAY", "DAYS", "D", "DIA", "DIAS"):
+    if u in ("DAY", "DAYS", "D", "TAG", "TAGE"):
         return round(n / 30.44, 2)
-    if u in ("ANN", "YEAR", "YEARS", "Y", "A", "ANIO", "ANIOS"):
+    if u in ("ANN", "YEAR", "YEARS", "Y", "A", "JAHR", "JAHRE"):
         return n * 12
-    if u in ("WEE", "WEEK", "WEEKS", "W"):
+    if u in ("WEE", "WEEK", "WEEKS", "W", "WOCHE", "WOCHEN"):
         return round(n / 4.35, 2)
     return n  # MON / MONTH / desconocida
 
@@ -168,10 +253,165 @@ def _sumar_meses(fecha_iso: str | None, meses: float | None) -> str | None:
             return None
     total = base.month - 1 + int(round(meses))
     anio = base.year + total // 12
+    # Hay pliegos con duraciones imposibles (120.000 meses, una errata de unidades): sin
+    # esto, `date()` revienta y la ficha entera se daba por ilegible y no se guardaba.
+    if not 1 <= anio <= 9999:
+        return None
     mes = total % 12 + 1
     dia = min(base.day, [31, 29 if anio % 4 == 0 and (anio % 100 != 0 or anio % 400 == 0)
                          else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mes - 1])
     return date(anio, mes, dia).isoformat()
+
+
+# De dónde sale la fecha de fin que usa Vencimientos, de más a menos fiable.
+# «publicada» no se guarda: es la de `fecha_fin_prevista`, y las consultas la nombran así.
+ORIGEN_FIN_PUBLICADA = "publicada"    # la fuente la da, o adjudicación/inicio + duración
+ORIGEN_FIN_ESTIMADA = "estimada"      # formalización o anuncio de adjudicación + duración
+ORIGEN_FIN_APROXIMADA = "aproximada"  # publicación de la licitación + duración
+# Lo que se deriva de otros campos o solo sirve para estimar la fecha de fin. Fuera de la
+# huella: si entrara, la primera vez que se volviera a ver cada licitación pasaría a
+# «actualizada» y se re-evaluarían cientos de miles de filas por un dato que no cambia
+# nada de lo que se avisa.
+CAMPOS_FUERA_DE_HUELLA = frozenset({
+    "fecha_formalizacion", "fecha_anuncio_adjudicacion",
+    "fecha_fin_estimada", "fin_origen", "fin_base",
+    # Si es un sistema dinámico de adquisición: un dato nuevo que no cambia la licitación.
+    "sda",
+    # Datos enriquecidos del eForms (criterios, competencia, registro del ganador, contacto,
+    # prórrogas, jerarquía administrativa y documentos nombrados). Fuera de la huella
+    # para poder rellenarlos en lo ya guardado sin disparar reevaluaciones ni versiones.
+    "peso_precio", "peso_tecnico", "peso_subjetivo",
+    "num_ofertas", "oferta_mas_baja", "oferta_mas_alta",
+    "ofertas_pyme", "adjudicatario_pyme",
+    "nif_adjudicatario",
+    "organo_telefono", "organo_email", "organo_web", "organo_perfil_url",
+    "prorroga_texto", "prorroga_meses",
+    "nivel_admin", "organo_padre", "leitweg_id",
+    "documentos",
+})
+
+
+_RE_PRORROGA_NO = re.compile(
+    r"^\s*(?:-+|nein\b|kein(?:e|er|en)?\b|nicht\s+(?:vorgesehen|zutreffend|anwendbar)|entf[aä]llt"
+    r"|ohne\s+verl[aä]ngerung|n\.?\s?a\.?$|0\s*(?:monat|jahr))",
+    re.IGNORECASE,
+)
+# Los números pequeños van escritos con letra más veces que con cifra: «um ein weiteres
+# Jahr», «zweimal um jeweils zwölf Monate».
+_NUMEROS_DE = {
+    "ein": 1, "eine": 1, "einem": 1, "einen": 1, "eines": 1, "einer": 1, "zwei": 2, "drei": 3,
+    "vier": 4, "fünf": 5, "sechs": 6, "sieben": 7, "acht": 8, "neun": 9, "zehn": 10,
+    "elf": 11, "zwölf": 12, "achtzehn": 18, "vierundzwanzig": 24,
+}
+_NUM = r"(\d+(?:[.,]\d+)?|" + "|".join(sorted(_NUMEROS_DE, key=len, reverse=True)) + r")"
+# «um 12, 12 Monate», «um ein weiteres Jahr», «zwei (2) Jahre».
+_RELLENO = r"\s*(?:\(\w+\)\s*)?(?:weiter\w*\s+|volle\w*\s+|zus[aä]tzliche\w*\s+)?"
+_RE_PRORROGA_ANIOS = re.compile(r"\b" + _NUM + _RELLENO + r"(?:kalender|vertrags|schul)?jahre?s?n?\b", re.IGNORECASE)
+_RE_PRORROGA_MESES = re.compile(r"\b" + _NUM + _RELLENO + r"(?:kalender)?monat(?:e|en|s)?\b", re.IGNORECASE)
+_RE_PRORROGA_DIAS = re.compile(r"\b" + _NUM + _RELLENO + r"(?:kalender)?tag(?:e|en|s)?\b", re.IGNORECASE)
+# «zweimal», «2 mal», «2-malig», «drei Verlängerungen», «bis zu 2 Optionen».
+_RE_PRORROGA_VECES = re.compile(
+    r"\b" + _NUM + r"[\s-]*(?:x\b|mal(?:s|ig\w*)?\b|(?:\w+\s+){0,2}(?:option|verl[aä]ngerung)\w*)", re.IGNORECASE)
+_RE_PRORROGA_CADA = re.compile(r"\b(?:jeweils|je)\b", re.IGNORECASE)
+_RE_PRORROGA_TOTAL = re.compile(r"\b(?:insgesamt|gesamt)\b", re.IGNORECASE)
+_RE_PRORROGA_CLAVE = re.compile(r"verl[aä]nger|option", re.IGNORECASE)
+_RE_FRASES = re.compile(r"(?<=[.;!?])\s+(?=[A-ZÄÖÜ])|\n+")
+# Plazos que no son la duración de la prórroga: «3 Monate vor Vertragsende», «mit einer
+# Frist von 6 Monaten».
+_RE_PREAVISO = re.compile(
+    r"\b(?:frist\s+von\s+)?" + _NUM + _RELLENO + r"(?:jahr|monat|tag|woche)\w*\s+(?:vor\b|vorher|zuvor|zum\s+ende)"
+    r"|\bfrist\s+von\s+(?:\w+\s+)?" + _NUM + _RELLENO + r"(?:jahr|monat|tag|woche)\w*", re.IGNORECASE)
+
+
+def _numero_de(texto: str) -> float:
+    letra = _NUMEROS_DE.get(texto.lower())
+    return float(letra if letra is not None else texto.replace(",", "."))
+
+
+def _duraciones(texto: str) -> list[float]:
+    """Las duraciones que aparecen, en meses. Los días solo si no hay otra cosa."""
+    largas = [_numero_de(x) * 12 for x in _RE_PRORROGA_ANIOS.findall(texto)]
+    largas += [_numero_de(x) for x in _RE_PRORROGA_MESES.findall(texto)]
+    return largas or [_numero_de(x) / 30.44 for x in _RE_PRORROGA_DIAS.findall(texto)]
+
+
+def parsear_prorroga(texto: str | None, veces: int | None = None) -> tuple[str | None, float | None]:
+    """Limpia el texto de la Verlängerungsoption y saca los meses máximos si aparecen.
+
+    Descarta respuestas negativas («keine», «nein», «entfällt»). En Alemania lo normal es
+    «zweimal um jeweils 12 Monate», así que además de la duración hay que contar las veces;
+    `veces` es el `MaximumNumberNumeric` del eForms (BT-58), que manda sobre el texto.
+
+    Solo se leen las frases que hablan de verlängern u Option: el campo suele traer también
+    la duración base («Die Laufzeit beträgt 24 Monate zzgl. …»), y sumarla como prórroga
+    daría contratos que no vencen nunca. Y ante la duda, None: es una cifra sobre la que
+    alguien decide cuándo llamar.
+    """
+    limpio = _texto(texto)
+    if not limpio or _RE_PRORROGA_NO.search(limpio):
+        return None, None
+    # «Laufzeit 24 Monate zzgl. zweimaliger Verlängerung um jeweils 12 Monate»: lo que va
+    # antes de «zzgl.» o «zuzüglich» es la duración base.
+    texto_util = re.split(r"\bzzgl\.?|\bzuz[uü]glich\b", limpio, maxsplit=1, flags=re.IGNORECASE)[-1]
+    frases = [f for f in _RE_FRASES.split(texto_util) if _RE_PRORROGA_CLAVE.search(f)]
+    # Un texto corto sin la palabra («2 x 12 Monate») también vale: el campo ya es ese.
+    util = " ".join(frases) or (texto_util if len(texto_util) <= 60 else "")
+    # Fuera los números que cuentan otra cosa: los plazos de preaviso.
+    util = _RE_PREAVISO.sub(" ", util)
+    # Si hay duraciones detrás de «Verlängerung», son esas: lo de delante es la duración
+    # base («Basislaufzeit von zwei Jahren mit der Verlängerungsoption um 12 Monate»). Si
+    # no las hay, valen las de delante («um ein weiteres Jahr zu verlängern»).
+    clave = _RE_PRORROGA_CLAVE.search(util)
+    duraciones = (_duraciones(util[clave.start():]) if clave else []) or _duraciones(util)
+    if not duraciones:
+        return limpio, None
+    # Con una sola prórroga, la primera cifra es la suya; las siguientes suelen ser el total
+    # del contrato («um 24 Monate, maximale Gesamtlaufzeit 48 Monate»).
+    meses = duraciones[0] if veces == 1 else max(duraciones)
+    if not _RE_PRORROGA_TOTAL.search(util):
+        en_texto = [int(_numero_de(x)) for x in _RE_PRORROGA_VECES.findall(util)]
+        en_texto = [n for n in en_texto if 1 <= n <= 10]
+        repeticiones = veces if veces and 1 <= veces <= 10 else (en_texto[0] if en_texto else 1)
+        # Con varias veces y sin «jeweils» no se sabe si la cifra es de cada una o del total.
+        if repeticiones > 1 and (_RE_PRORROGA_CADA.search(util) or min(duraciones) <= 12):
+            # Con dos cifras distintas la grande ya es el total («jeweils ein Jahr, maximal
+            # 4 Jahre»); con una sola hay que multiplicarla.
+            if len(set(duraciones)) == 1:
+                meses = meses * repeticiones
+    meses = round(meses, 2)
+    # Más de quince años no es una prórroga: es un número mal leído.
+    if meses < 1 or meses > 180:
+        meses = None
+    return limpio, meses
+
+
+def fin_estimado(fin_prevista: str | None, duracion_meses: float | None,
+                 formalizacion: str | None, anuncio_adjudicacion: str | None,
+                 publicacion: str | None, adjudicatario: str | None
+                 ) -> tuple[str | None, str | None, str | None]:
+    """La fecha de fin estimada: (fecha, origen, base), o tres None si no hace falta o no
+    se puede.
+
+    Solo cuando no hay `fecha_fin_prevista` —publicada, o adjudicación/inicio más
+    duración—: entonces se estima a partir de la duración y, por este orden, la
+    formalización del contrato, el anuncio de adjudicación o, como último recurso y SOLO
+    si ya hay adjudicatario, la publicación de la licitación. Esta última se adelanta a la
+    real lo que tarde la adjudicación (meses), que en prospección es el lado bueno del
+    error: se llama antes de tiempo, no tarde. La base va con su nombre delante
+    («formalizacion:2025-12-31») para poder explicarlo en la tarjeta.
+    """
+    if fin_prevista or not duracion_meses:
+        return None, None, None
+    candidatas = (
+        ("formalizacion", formalizacion, ORIGEN_FIN_ESTIMADA),
+        ("anuncio_adjudicacion", anuncio_adjudicacion, ORIGEN_FIN_ESTIMADA),
+        ("publicacion", publicacion if adjudicatario else None, ORIGEN_FIN_APROXIMADA),
+    )
+    for nombre, base, origen in candidatas:
+        fin = _sumar_meses(base, duracion_meses)
+        if fin:
+            return fin, origen, f"{nombre}:{base[:10]}"
+    return None, None, None
 
 
 def _importe(valor) -> float | None:
@@ -261,6 +501,56 @@ class Licitacion:
     id_procedimiento: str | None = None
     clave_grupo: str | None = None
 
+    # Cuando la fuente no da con qué calcular `fecha_fin_prevista`, estas dos fechas
+    # permiten estimarla: la de formalización del contrato y la de
+    # publicación del anuncio de adjudicación.
+    fecha_formalizacion: str | None = None
+    fecha_anuncio_adjudicacion: str | None = None
+    # La fecha estimada, solo cuando no hay `fecha_fin_prevista`, que no cambia de
+    # significado: va aparte para que una fecha estimada nunca pase por publicada.
+    # `fin_origen` es ORIGEN_FIN_ESTIMADA o _APROXIMADA y `fin_base`, la fecha de la que
+    # parte la estimación con su nombre delante. Ver `fin_estimado`.
+    fecha_fin_estimada: str | None = None
+    fin_origen: str | None = None
+    fin_base: str | None = None
+    # Si es un sistema dinámico de adquisición, cuando la fuente lo dice: True (lo es),
+    # False (no lo es: p. ej. un contrato basado en uno) o None (no lo dice; entonces
+    # decide el título, ver `parece_sda`).
+    sda: bool | None = None
+
+    # Criterios de adjudicación (pesos porcentuales 0..100).
+    peso_precio: float | None = None
+    peso_tecnico: float | None = None
+    peso_subjetivo: float | None = None
+
+    # Competencia real en la adjudicación (eForms LotResult).
+    num_ofertas: int | None = None
+    oferta_mas_baja: float | None = None
+    oferta_mas_alta: float | None = None
+    ofertas_pyme: int | None = None
+    adjudicatario_pyme: bool | None = None
+
+    # USt-IdNr. o número de registro del adjudicatario (o varios unidos con ' · ').
+    nif_adjudicatario: str | None = None
+
+    # Contacto directo del órgano contratante.
+    organo_telefono: str | None = None
+    organo_email: str | None = None
+    organo_web: str | None = None
+    organo_perfil_url: str | None = None
+
+    # Prórrogas previstas en el contrato.
+    prorroga_texto: str | None = None
+    prorroga_meses: float | None = None
+
+    # Jerarquía administrativa y nivel de poder adjudicador.
+    nivel_admin: str | None = None
+    organo_padre: str | None = None
+    leitweg_id: str | None = None
+
+    # Documentos nombrados y tipados: [{"tipo": "Vergabeunterlagen"|..., "nombre": ..., "url": ...}].
+    documentos: list[dict] = field(default_factory=list)
+
     raw: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -285,12 +575,45 @@ class Licitacion:
         self.fecha_inicio_ejecucion = _fecha_iso(self.fecha_inicio_ejecucion)
         self.fecha_fin_prevista = _fecha_iso(self.fecha_fin_prevista)
         self.urls_pliegos = [u for u in dict.fromkeys(self.urls_pliegos or []) if u]
+        self.nif_adjudicatario = _texto(self.nif_adjudicatario)
+        self.organo_telefono = _texto(self.organo_telefono)
+        self.organo_email = _texto(self.organo_email)
+        self.organo_web = _texto(self.organo_web)
+        self.organo_perfil_url = _texto(self.organo_perfil_url)
+        self.nivel_admin = _texto(self.nivel_admin)
+        self.organo_padre = _texto(self.organo_padre)
+        self.leitweg_id = _texto(self.leitweg_id)
+        self.oferta_mas_baja = _importe(self.oferta_mas_baja)
+        self.oferta_mas_alta = _importe(self.oferta_mas_alta)
+        if self.prorroga_texto:
+            limpio, meses_p = parsear_prorroga(self.prorroga_texto)
+            self.prorroga_texto = limpio
+            if self.prorroga_meses is None:
+                self.prorroga_meses = meses_p
+        if self.documentos:
+            vistos_u = set()
+            limpios = []
+            for doc in self.documentos:
+                if isinstance(doc, dict) and doc.get("url") and doc["url"] not in vistos_u:
+                    vistos_u.add(doc["url"])
+                    limpios.append({
+                        "tipo": _texto(doc.get("tipo")) or "Dokument",
+                        "nombre": _texto(doc.get("nombre")) or _texto(doc.get("tipo")) or "Dokument",
+                        "url": doc["url"],
+                    })
+            self.documentos = limpios
 
         # Si la fuente no publica fecha de fin, se deduce del inicio (o, en su
         # defecto, de la adjudicación) más la duración.
         if not self.fecha_fin_prevista and self.duracion_meses:
             arranque = self.fecha_inicio_ejecucion or self.fecha_adjudicacion
             self.fecha_fin_prevista = _sumar_meses(arranque, self.duracion_meses)
+
+        self.fecha_formalizacion = _fecha_iso(self.fecha_formalizacion)
+        self.fecha_anuncio_adjudicacion = _fecha_iso(self.fecha_anuncio_adjudicacion)
+        self.fecha_fin_estimada, self.fin_origen, self.fin_base = fin_estimado(
+            self.fecha_fin_prevista, self.duracion_meses, self.fecha_formalizacion,
+            self.fecha_anuncio_adjudicacion, self.fecha_publicacion, self.adjudicatario)
 
         if not self.clave_grupo:
             self.clave_grupo = self._clave_grupo()
@@ -325,8 +648,7 @@ class Licitacion:
     def texto_busqueda(self) -> str:
         """Lo que se indexa en FTS5, para la caja de búsqueda libre de la bandeja.
 
-        Lleva el expediente y el nombre del órgano a propósito: buscar «Ayuntamiento de
-        Viladecans» o un número de expediente es exactamente lo que se espera de una
+        Lleva el expediente y el nombre del órgano a propósito: buscar «Stadt Köln» o un número de expediente es exactamente lo que se espera de una
         caja de búsqueda. Lo que NO puede llevarlos es el texto sobre el que corren las
         reglas; para eso está `texto_reglas`.
         """
@@ -337,25 +659,16 @@ class Licitacion:
     def texto_reglas(self) -> str:
         """Sobre lo que corre el motor de reglas: el CONTRATO, no quién lo saca.
 
-        Durante un tiempo esto y `texto_busqueda` eran el mismo campo, y el nombre del
-        organismo contratante entraba en el matching. En España los organismos se
-        llaman «Instituto Nacional de CIBERSEGURIDAD», «Departament d'Educació i
-        FORMACIÓ Professional», «Fundación Estatal para la FORMACIÓN en el Empleo» o
-        «ENS d'Abastament d'Aigua Ter-Llobregat», así que el nombre regalaba el término
-        débil, el contexto requerido, o los dos.
+        El nombre de la Vergabestelle se queda fuera a propósito. El BSI es el «Bundesamt
+        für SICHERHEIT in der Informationstechnik» y hay Akademien, Schulungszentren y
+        Institute für Weiterbildung que sacan sillas y limpieza: con el nombre dentro,
+        regalaba el término débil, el contexto requerido, o los dos. En la versión española,
+        una de cada cuatro coincidencias entraba solo por eso.
 
-        Medido antes de arreglarlo: de las 535 coincidencias del perfil de
-        concienciación, 125 —el 23 %, una de cada cuatro fichas de la bandeja— entraban
-        solo por el nombre del órgano. Entre ellas, «Formación en Gestión de Proyectos
-        Europeos y soft-skills» del INCIBE, formación en riesgos laborales de una
-        empresa de aguas y obras de un módulo prefabricado. Ninguna de las 125 llevaba
-        un término fuerte, así que quitar el órgano no costó ni un verdadero positivo.
-
-        El expediente también se queda fuera: es un código, y lo que casara dentro de
-        «F260000477_492» sería casualidad, no señal.
+        El Geschäftszeichen también se queda fuera: es un código, y lo que casara dentro de
+        él sería casualidad, no señal.
         """
-        partes = [self.objeto, self.descripcion, self.lote_desc]
-        return " \n".join(p for p in partes if p)
+        return componer_texto_reglas(self.objeto, self.descripcion, self.lote_desc)
 
     @property
     def importe_referencia(self) -> float | None:
@@ -368,36 +681,53 @@ class Licitacion:
     def huella(self) -> str:
         """Hash del contenido relevante: si cambia, es una versión nueva.
 
-        Deliberadamente NO incluye `fecha_actualizacion` ni `raw`. PLACSP republica
-        una licitación cada vez que se toca cualquier cosa, y sin esto el equipo
+        Deliberadamente NO incluye `fecha_actualizacion` ni `raw`. Un anuncio se republica
+        como versión nueva cada vez que se toca cualquier cosa, y sin esto el equipo
         recibiría la misma alerta ocho veces por la misma licitación.
         """
         relevante = {
             k: v
             for k, v in asdict(self).items()
-            if k not in {"raw", "fecha_actualizacion"}
+            if k not in {"raw", "fecha_actualizacion"} | CAMPOS_FUERA_DE_HUELLA
         }
         serializado = json.dumps(relevante, sort_keys=True, ensure_ascii=False, default=str)
         return hashlib.sha256(serializado.encode("utf-8")).hexdigest()
+
+    @property
+    def documentos_json(self) -> str | None:
+        return json.dumps(self.documentos, ensure_ascii=False) if self.documentos else None
+
+    @property
+    def adjudicatario_pyme_int(self) -> int | None:
+        return None if self.adjudicatario_pyme is None else int(bool(self.adjudicatario_pyme))
 
     def a_fila(self) -> dict:
         d = asdict(self)
         d["cpv"] = " ".join(self.cpv)
         d["urls_pliegos"] = json.dumps(self.urls_pliegos, ensure_ascii=False)
+        d["documentos"] = self.documentos_json
+        d["adjudicatario_pyme"] = self.adjudicatario_pyme_int
         d["raw"] = json.dumps(self.raw, ensure_ascii=False, default=str)
         d["huella"] = self.huella()
-        # Se calcula pero NO es una columna de `licitaciones`: `db.guardar()` lo usa
-        # para alimentar el índice FTS5, donde ya se guarda entero. Duplicarlo en la
-        # tabla eran 1,4 kB por fila que no leía nadie.
         d["texto_busqueda"] = self.texto_busqueda
-        # Ya normalizado, que es lo que permite pasarle `ya_normalizado=True` a
-        # `evaluar()`: normalizar al vuelo era el 100% del tiempo de cada evaluación.
-        #
-        # Solo se guarda el del motor de reglas. Hubo un segundo campo, `texto_norm`, con
-        # el texto de búsqueda normalizado; lo consumía una única función —la
-        # previsualización de los ajustes— y encima era un defecto, porque hacía que «Ver
-        # qué cambiaría» evaluase un texto DISTINTO del que evaluaría al guardar. La
-        # búsqueda libre no lo usaba: esa va por FTS5.
+        # Los dos ya normalizados: `texto_norm` lo usa la búsqueda libre y
+        # `texto_reglas_norm` el motor de reglas. Normalizar en la ingesta y no en cada
+        # evaluación es lo que permite pasarle `ya_normalizado=True` a `evaluar()`.
+        d["texto_norm"] = normalizar(self.texto_busqueda)
         d["texto_reglas_norm"] = normalizar(self.texto_reglas)
         d["importe_referencia"] = self.importe_referencia
+        d["sda"] = self.es_sda
         return d
+
+    @property
+    def es_sda(self) -> int | None:
+        """1 si es un SDA, 0 si la fuente dice que no, None si no se sabe (ver `parece_sda`).
+
+        None y no 0 cuando ni la fuente ni el título lo dicen: así `db.propagar_sda` puede
+        extenderle la marca de otro anuncio del mismo expediente sin pisar un «no» de la
+        fuente.
+        """
+        if self.sda is not None:
+            return int(self.sda)
+        return 1 if parece_sda(self.objeto, self.procedimiento, self.fecha_publicacion,
+                               self.fecha_limite_presentacion) else None

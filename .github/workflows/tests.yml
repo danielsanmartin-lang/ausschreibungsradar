@@ -11,19 +11,29 @@
 #     los certificados existe por el almacén de macOS.
 #
 # Ninguna prueba necesita red: `test_net` solo lee el bundle de CAs del repositorio y
-# los conectores se falsean con `unittest.mock`. Y `config/suchprofile.json` no se
-# versiona, así que los casos reales de `test_matching` se saltan solos con `skipUnless`.
+# los conectores se falsean con `unittest.mock`. Y `config/suchprofile.json` no se versiona,
+# así que los casos reales de `test_matching` se saltan solos con `skipUnless`.
 #
 # Cuidado con RADAR_SIN_PROGRESO: definirla aquí «para que no ensucie el log» tumbaría
 # seis pruebas del indicador de progreso, que precisamente comprueban que pinta.
-name: pruebas
+#
+# Una pasada por commit y no dos. Con `push` y `pull_request` a secas, cada commit de una
+# rama con PR lanzaba las pruebas dos veces —una por el push y otra por el PR—, y los
+# runners de macOS van justos: en el PR de la 2.12.0 uno de los dos jobs de macOS se
+# canceló tras quince minutos sin máquina («not acquired by Runner») y llegó el correo de
+# fallo con el código bien. Ahora el PR prueba sus commits y `push` solo prueba `main`,
+# que es lo que se publica; una rama sin PR se puede probar a mano (`workflow_dispatch`).
+name: Tests
 
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   pruebas:
+    name: Tests (${{ matrix.so }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.so }}
     strategy:
       # Que un fallo en 3.9 no cancele la ejecución de los demás: interesa saber si es
@@ -31,7 +41,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - so: ubuntu-latest
+          # 24.04 fijo y no `latest`: desde que `ubuntu-latest` es la 26.04 (octubre de
+          # 2026), `setup-python` ya no tiene Python 3.9 para ella y el job ni arrancaba.
+          - so: ubuntu-24.04
             python: "3.9"
           - so: ubuntu-latest
             python: "3.13"
@@ -45,5 +57,5 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      - name: Pruebas
+      - name: Tests ausführen
         run: python -m unittest discover -s tests -t . -v

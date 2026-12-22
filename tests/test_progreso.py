@@ -59,7 +59,7 @@ class TestIndicador(unittest.TestCase):
         `radar.py match` no hay indicador y no deben hacer nada."""
         salida = SalidaFalsa(tty=True)
         self.ind._salida = salida
-        self.ind.fuente("placsp:licitaciones")
+        self.ind.fuente("oeffentlichevergabe")
         self.ind.sumar_bytes(1000)
         self.ind.fichas(500)
         self.ind.limpiar()
@@ -68,15 +68,15 @@ class TestIndicador(unittest.TestCase):
     def test_en_terminal_repinta_una_sola_linea(self):
         salida = SalidaFalsa(tty=True)
         self.iniciar(salida)
-        self.ind.fuente("placsp:licitaciones")
+        self.ind.fuente("oeffentlichevergabe")
         self.ind.fase("descargando")
         self.ind.sumar_bytes(12 << 20)
         time.sleep(0.35)
         self.ind.parar()
 
         texto = salida.getvalue()
-        self.assertIn("placsp:licitaciones", texto)
-        self.assertIn("descargando 12,0 MB", texto)
+        self.assertIn("oeffentlichevergabe", texto)
+        self.assertIn("Download 12,0 MB", texto)
         # Cada repintado empieza borrando: nunca se acumulan líneas nuevas.
         self.assertNotIn("\n", texto)
         self.assertGreater(texto.count(progreso.BORRAR_LINEA), 1)
@@ -114,7 +114,7 @@ class TestIndicador(unittest.TestCase):
         self.ind.fichas(42)
         self.ind.pagina()
         self.ind.tarea("el histórico de 2024 (año 1 de 3)")
-        self.ind.fuente("catalunya")
+        self.ind.fuente("oeffentlichevergabe")
         self.assertEqual((self.ind._bytes, self.ind._fichas, self.ind._paginas), (0, 0, 0))
         self.assertEqual(self.ind._tarea, "", "la tarea era de la fuente anterior")
 
@@ -162,7 +162,7 @@ class TestIndicador(unittest.TestCase):
 
     def test_la_barra_no_vuelve_a_cero_al_reanudar(self):
         """Si el porcentaje se reiniciara, reanudar al 92% parecería empezar de nuevo."""
-        self.ind._fuente = "placsp:licitaciones"
+        self.ind._fuente = "oeffentlichevergabe"
         self.ind._fase = "descargando, reanudando"
         self.ind.reiniciar_bytes(heredados=1_200_000_000)
         self.ind.bytes_totales(1_300_000_000)
@@ -194,7 +194,7 @@ class TestIndicador(unittest.TestCase):
     def test_una_terminal_cerrada_no_tumba_la_ingesta(self):
         salida = SalidaFalsa(tty=True)
         self.iniciar(salida)
-        self.ind.fuente("placsp:licitaciones")
+        self.ind.fuente("oeffentlichevergabe")
         salida.close()  # escribir ahora lanza ValueError
         time.sleep(0.3)
         # El hilo se ha rendido en silencio y el trabajo puede seguir.
@@ -247,7 +247,7 @@ class TestInstantanea(unittest.TestCase):
         self.ind.iniciar(SalidaFalsa(tty=False), estado=self.estado)
         self.ind.etapa(2, 3, "Histórico de plataformas agregadas",
                        "unos 15 minutos", "cubre siete comunidades")
-        self.ind.fuente("placsp:agregadas", "las plataformas autonómicas")
+        self.ind.fuente("oeffentlichevergabe", "las plataformas autonómicas")
         self.ind.tarea("el histórico de 2025 (año 2 de 3)")
         self.ind.fase("descargando")
         self.ind.bytes_totales(2172595976)
@@ -259,7 +259,7 @@ class TestInstantanea(unittest.TestCase):
         self.assertEqual(d["etapa"], 2)
         self.assertEqual(d["etapas"], 3)
         self.assertEqual(d["etiqueta"], "Histórico de plataformas agregadas")
-        self.assertEqual(d["fuente"], "placsp:agregadas")
+        self.assertEqual(d["fuente"], "oeffentlichevergabe")
         self.assertEqual(d["fase"], "descargando")
         self.assertEqual((d["bytes"], d["bytes_total"]), (812000000, 2172595976))
         self.assertEqual((d["subtarea"], d["subtareas"]), (37, 412))
@@ -321,7 +321,7 @@ class TestManejadorLog(unittest.TestCase):
         salida = SalidaFalsa(tty=True)
         progreso._IND.iniciar(salida, estado=None)
         self.addCleanup(progreso._IND.parar)
-        progreso._IND.fuente("placsp:licitaciones")
+        progreso._IND.fuente("oeffentlichevergabe")
         time.sleep(0.2)
 
         manejador = progreso.ManejadorLog(salida)
@@ -335,27 +335,27 @@ class TestManejadorLog(unittest.TestCase):
         self.assertIn(progreso.BORRAR_LINEA + "59 avisos", texto)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestLasFasesSonMarcadores(unittest.TestCase):
     """Las fases cruzan de Python a JavaScript, y ningún compilador lo comprueba.
 
-    `web/app.js` decide con ellas si pinta una barra de descarga con porcentaje o una
-    indeterminada. Si alguien traduce «descargando» al alemán en `progreso.py`, no salta
-    ningún error: la barra deja de avanzar y la aplicación parece colgada justo durante
-    las dos horas de la carga inicial, que es cuando más se mira.
+    La aplicación decide con ellas si pinta una barra de descarga con porcentaje o una
+    indeterminada. Si alguien traduce «descargando» en `progreso.py`, no salta ningún
+    error: la barra deja de avanzar y la aplicación parece colgada justo durante la carga
+    inicial, que es cuando más se mira.
     """
 
-    def test_app_js_conoce_las_fases_que_compara(self):
-        app = (Path(__file__).resolve().parent.parent / "web" / "app.js").read_text()
-        for fase in (progreso.FASE_DESCARGANDO, progreso.FASE_ZIP):
-            with self.subTest(fase=fase):
-                self.assertIn(f"'{fase}'", app,
-                              f"web/app.js no conoce la fase «{fase}»")
+    JS = "".join(p.read_text(encoding="utf-8") for p in sorted(
+        (Path(__file__).resolve().parent.parent / "web" / "js").glob("*.js")))
 
-    def test_ninguna_fase_se_ha_traducido(self):
-        """Valen cualesquiera, pero tienen que ser las MISMAS a los dos lados."""
-        self.assertEqual(progreso.FASE_REANUDANDO.split(",")[0], progreso.FASE_DESCARGANDO,
-                         "la reanudación tiene que seguir empezando por la fase de descarga")
+    def test_la_interfaz_conoce_las_fases_que_compara(self):
+        self.assertIn(f"startsWith('{progreso.FASE_DESCARGANDO}')", self.JS)
+
+    def test_y_reconoce_cuando_ya_solo_se_trabaja_en_local(self):
+        self.assertIn(f"startsWith('{progreso.FUENTE_EVALUANDO}')", self.JS)
+
+    def test_la_reanudacion_sigue_siendo_una_descarga(self):
+        self.assertTrue(progreso.FASE_REANUDANDO.startswith(progreso.FASE_DESCARGANDO))
+
+
+if __name__ == "__main__":
+    unittest.main()
