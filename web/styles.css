@@ -545,6 +545,9 @@ html.nativa .lateral-nombre { display: none; }
   /* Arriba y no abajo, como hace Zepo Desk: aquí el subtítulo ocupa a veces dos líneas, y
      alineado por abajo el icono se quedaba a la altura del subtítulo y no del título. */
   align-items: flex-start;
+  /* Con la ficha abierta o la ventana estrecha no caben título y botones en la misma línea:
+     los botones bajan a la siguiente (ver el ancho de partida de `.vista-titulos`). */
+  flex-wrap: wrap;
   gap: var(--e-3);
   width: min(1180px, 100%);
   margin: 0 auto;
@@ -558,7 +561,7 @@ html.nativa .lateral-nombre { display: none; }
   align-items: center;
   gap: var(--e-2);
   flex-wrap: wrap;
-  flex: none;
+  flex: 0 1 auto;
   margin-left: auto;
   padding-top: 2px;
 }
@@ -597,7 +600,9 @@ html.nativa .lateral-nombre { display: none; }
   /* El tinte es el mismo color que el icono, rebajado: así sirve cualquier tono. */
   background: color-mix(in srgb, currentColor 14%, transparent);
 }
-.vista-titulos { min-width: 0; flex: 1; }
+/* Los 280 px son el sitio que se le guarda al título: si los botones no lo dejan, saltan
+   de línea ellos. Con 0 se lo comían entero y acababan pintados encima. */
+.vista-titulos { min-width: 0; flex: 1 1 280px; }
 .vista-cabecera h1 {
   font: 700 var(--txt-2xl)/32px var(--letra-titulo);
   letter-spacing: -0.02em;
