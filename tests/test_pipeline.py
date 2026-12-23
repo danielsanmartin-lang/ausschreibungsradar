@@ -193,10 +193,11 @@ class TestConstruirFuentes(unittest.TestCase):
     def test_por_defecto_el_servicio_aleman_y_los_vecinos(self):
         """El TED alemán no: repite lo que ya trae el Bekanntmachungsservice, así que se pide a
         mano o no se pide."""
-        aleman, vecinos = pipeline.construir_fuentes(None, self.PERFILES)
+        aleman, vecinos, *nacionales = pipeline.construir_fuentes(None, self.PERFILES)
         self.assertIsInstance(aleman, FuenteOeffentlicheVergabe)
         self.assertEqual(aleman.nombre, "oeffentlichevergabe")
         self.assertEqual(vecinos.nombre, "ted:nachbarn")
+        self.assertEqual([f.nombre for f in nacionales], ["tenderned", "usp"])
 
     def test_ted_a_peticion(self):
         (f,) = pipeline.construir_fuentes(["ted"], self.PERFILES)

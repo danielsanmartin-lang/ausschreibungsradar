@@ -20,7 +20,7 @@ PROHIBIDO = re.compile(
 # Todo lo que se importa tiene que venir en la biblioteca estándar.
 STDLIB_PERMITIDA = {
     "__future__", "argparse", "ast", "csv", "dataclasses", "datetime", "gzip",
-    "hashlib", "http", "io", "json", "logging", "os", "pathlib", "re", "sqlite3",
+    "hashlib", "html", "http", "io", "json", "logging", "os", "pathlib", "re", "sqlite3",
     "ssl", "sys", "tempfile", "threading", "time", "typing", "unicodedata",
     "unittest", "urllib", "webbrowser", "xml", "zipfile", "zoneinfo", "collections",
     "concurrent",

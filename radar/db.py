@@ -24,6 +24,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import rutas
+from .paises import FUENTE_VECINOS, FUENTES_NACIONALES
 
 # La raíz se conserva para lo que de verdad cuelga del código; lo que se ESCRIBE va
 # por `rutas`, que sabe distinguir una copia de trabajo de la app empaquetada.
@@ -915,6 +916,84 @@ def _mover_lo_apuntado(con: sqlite3.Connection, antes: dict[str, list[int]]) -> 
                 con.execute(f"DELETE FROM {tabla} WHERE clave = ?", (clave,))
 
 
+# Cuánto pueden separarse el anuncio nacional y el de TED que se unen por el título, en días.
+# De la licitación a la adjudicación pasan meses; más allá de dos años, el mismo título es ya
+# el contrato siguiente.
+DIAS_GEMELO_TED = 730
+
+
+def unir_nacionales_con_ted(con: sqlite3.Connection) -> int:
+    """Pone lo de TenderNed y del portal austriaco en el expediente que ya tiene TED.
+
+    Lo que pasa del umbral europeo se publica en los dos sitios, y algún comprador manda a TED
+    también lo nacional. Sin esto saldrían dos tarjetas de la misma licitación, y la Auswertung
+    la contaría dos veces. Se reconocen, por este orden:
+
+    1. por el número de TED, que TenderNed a veces da;
+    2. por el identificador de procedimiento, que en el eForms austriaco es el de TED;
+    3. por comprador y título iguales, en el mismo país y con menos de dos años de por medio.
+
+    El tercero es para los «Kerndaten» austriacos, que no traen ninguno de los dos. Si encajan
+    dos expedientes de TED no se elige: hay compradores que titulan igual todos sus pedidos.
+    No hace commit. Devuelve cuántos anuncios han cambiado de expediente.
+    """
+    marcas = ", ".join("?" * len(FUENTES_NACIONALES))
+    propios = con.execute(
+        f"""SELECT id, land, organo, objeto, id_procedimiento, clave_grupo, fecha_publicacion,
+                   raw FROM licitaciones WHERE fuente IN ({marcas})""",
+        FUENTES_NACIONALES).fetchall()
+    if not propios:
+        return 0
+
+    por_numero: dict[str, str] = {}
+    por_procedimiento: dict[str, str] = {}
+    por_titulo: dict[tuple, list] = {}
+    for t in con.execute(
+            """SELECT id_externo, land, organo, objeto, id_procedimiento, clave_grupo,
+                      fecha_publicacion FROM licitaciones
+                WHERE fuente = ? AND clave_grupo IS NOT NULL""", (FUENTE_VECINOS,)):
+        por_numero[t["id_externo"]] = t["clave_grupo"]
+        if t["id_procedimiento"]:
+            por_procedimiento[t["id_procedimiento"].lower()] = t["clave_grupo"]
+        por_titulo.setdefault(_firma_nacional(t), []).append(t)
+
+    def gemelo(p) -> str | None:
+        numero = json.loads(p["raw"] or "{}").get("ted")
+        clave = por_numero.get(numero) or por_procedimiento.get(
+            (p["id_procedimiento"] or "").lower())
+        if clave:
+            return clave
+        firma = _firma_nacional(p)
+        if not all(firma):
+            return None
+        claves = {t["clave_grupo"] for t in por_titulo.get(firma, ())
+                  if _dias_entre(p["fecha_publicacion"], t["fecha_publicacion"]) <= DIAS_GEMELO_TED}
+        return claves.pop() if len(claves) == 1 else None
+
+    cambios = [(clave, p["id"]) for p in propios
+               if (clave := gemelo(p)) and clave != p["clave_grupo"]]
+    if cambios:
+        apuntado = _anuncios_de_lo_apuntado(con)
+        con.executemany("UPDATE licitaciones SET clave_grupo = ? WHERE id = ?", cambios)
+        _mover_lo_apuntado(con, apuntado)
+    return len(cambios)
+
+
+def _firma_nacional(f) -> tuple[str, str, str]:
+    from .model import normalizar
+
+    def plano(texto) -> str:
+        return re.sub(r"[^a-z0-9]+", " ", normalizar(texto)).strip()
+    return (f["land"] or "", plano(f["organo"]), plano(f["objeto"]))
+
+
+def _dias_entre(a: str | None, b: str | None) -> float:
+    try:
+        return abs((date.fromisoformat((a or "")[:10]) - date.fromisoformat((b or "")[:10])).days)
+    except ValueError:
+        return float("inf")
+
+
 def unir_ted_sin_plazo(con: sqlite3.Connection) -> tuple[int, int]:
     """Aplica `parejas_ted_por_titulo` hasta que no quede nada que unir.
 
@@ -1329,6 +1408,7 @@ def migrar(con: sqlite3.Connection) -> list[str]:
             # Después del recálculo por fila, nunca antes: la fusión compara las
             # claves ya calculadas de unas filas con otras.
             fusion = fusionar_grupos_ted(con)
+            unir_nacionales_con_ted(con)
             escribir_preferencia(con, "version_clave_grupo", VERSION_CLAVE_GRUPO)
             con.commit()
             aplicadas.append(f"Vorgänge neu gruppiert ({n} Bekanntmachungen)")

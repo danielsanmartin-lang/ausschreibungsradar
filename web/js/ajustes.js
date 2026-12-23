@@ -13,8 +13,8 @@ const CAMPOS_TERMINOS = [
    'was bestätigt, dass es um Sicherheit geht (IT-Sicherheit, Ransomware …)'],
   ['excluir', 'Ausschlüsse',
    'stechen alles andere (Cybermobbing, Wachdienst …)'],
-  ['terminos_consulta', 'Was an TED geschickt wird',
-   'nur TED filtert auf dem eigenen Server; keine allgemeinen Wörter'],
+  ['terminos_consulta', 'Wonach in den Nachbarländern gesucht wird',
+   'TED, TenderNed und USP filtern auf dem eigenen Server; keine allgemeinen Wörter'],
   ['cpv_prefijos', 'CPV-Codes',
    'geben Punkte, nehmen aber nie allein auf'],
 ];
@@ -330,8 +330,9 @@ function leerAjustes() {
 }
 
 function avisoDeAlcance(perfiles) {
-  // TED filtra en su servidor: un término nuevo en terminos_consulta o un CPV nuevo no
-  // trae nada de allí hasta volver a preguntarle. La fuente principal no filtra.
+  // Las fuentes de los vecinos filtran en su servidor: un término nuevo en
+  // terminos_consulta o un CPV nuevo no trae nada de allí hasta volver a preguntarles. La
+  // fuente principal no filtra.
   const cambiado = perfiles.some((p, i) => {
     const o = perfilesOriginales[i] || {};
     return JSON.stringify(p.terminos_consulta || []) !== JSON.stringify(o.terminos_consulta || [])
@@ -410,10 +411,10 @@ async function guardarAjustes() {
     const caja = $('previsualizacion');
     caja.hidden = false;
     // Sin botón: el TED alemán no pasa por «Jetzt suchen» (`FUENTES_POR_DEFECTO` en
-    // pipeline.py), el de los vecinos se da cuenta solo (ver `FuenteVecinos`), y
+    // pipeline.py), las de los vecinos se dan cuenta solas (la huella de su cursor), y
     // volver a pedir un año a la fuente principal, que no filtra, no traería nada nuevo.
     caja.innerHTML =
-      '<strong>Du hast geändert, was an TED geschickt wird.</strong> Für den ' +
+      '<strong>Du hast geändert, wonach in den Nachbarländern gesucht wird.</strong> Für den ' +
       'Bekanntmachungsservice gilt die Änderung schon, denn dort wird alles geladen und hier ' +
       'gefiltert. Für Österreich, die Schweiz und die Niederlande holt der nächste Abruf die ' +
       'letzten zwei Jahre mit den neuen Begriffen noch einmal; das dauert ein paar Minuten. ' +

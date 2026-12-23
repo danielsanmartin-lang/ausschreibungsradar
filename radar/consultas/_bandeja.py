@@ -253,7 +253,7 @@ FUENTES_BANDEJA = {
     "oeffentlichevergabe": "Bekanntmachungsservice",
     "oeffentlichevergabe:markterkundung": "Markterkundungen",
     "ted": "TED",
-    paises.FUENTE_VECINOS: "TED (Österreich, Schweiz, Niederlande)",
+    **paises.NOMBRES_VECINOS,
 }
 
 

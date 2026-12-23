@@ -70,10 +70,10 @@ def _condiciones_otras(con, *, categorias_elegidas, tipo, **filtros) -> tuple[li
     """El WHERE de la pestaña: el de la Bandeja más las temáticas y el tipo."""
     where, params = _condiciones(con, **filtros)
     if filtros.get("land") and filtros["land"] != paises.ALEMANIA:
-        # No quita ninguna: los vecinos vienen todos de esa fuente. Pero `fuente` tiene índice
+        # No quita ninguna: los vecinos vienen todos de esas fuentes. Pero `fuente` tiene índice
         # y `land` no, y con lo cerrado incluido son 14.000 fichas en vez de toda la base.
-        where.append("l.fuente = ?")
-        params.append(paises.FUENTE_VECINOS)
+        where.append(f"l.fuente IN ({', '.join('?' * len(paises.FUENTES_VECINOS))})")
+        params.extend(paises.FUENTES_VECINOS)
     if categorias_elegidas:
         trozos = []
         it = [c for c in categorias_elegidas if c != categorias.RESTO]

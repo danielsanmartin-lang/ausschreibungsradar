@@ -42,7 +42,7 @@ from pathlib import Path
 from . import idiomas, progreso, rutas
 from .db import ahora, escribir_preferencia, leer_preferencia
 from .model import componer_texto_reglas, normalizar
-from .paises import FUENTE_VECINOS, es_vecino
+from .paises import FUENTES_VECINOS, es_vecino
 
 log = logging.getLogger(__name__)
 
@@ -731,7 +731,7 @@ LOTE = 5_000
 # recorrer entero cada registro alemán para nada.
 _SELECT_EVAL = f"""SELECT id, COALESCE(texto_reglas_norm, '') AS texto, cpv,
                           importe_referencia, bundesland, fuente,
-                          CASE WHEN fuente = '{FUENTE_VECINOS}' THEN land END AS land
+                          CASE WHEN fuente IN {FUENTES_VECINOS} THEN land END AS land
                      FROM licitaciones"""
 
 # Escrito con `IS NOT` y no con `IS NULL OR !=` porque es el WHERE del índice parcial
@@ -1039,7 +1039,7 @@ def reevaluar(con: sqlite3.Connection, perfiles: list[Perfil], *,
                 # lote.
                 if ((res.casa or res.motivo.startswith(MOTIVO_EXCLUIDO))
                         and (fila["fuente"] or "").startswith(
-                            ("oeffentlichevergabe", FUENTE_VECINOS))):
+                            ("oeffentlichevergabe", *FUENTES_VECINOS))):
                     por_lotes.setdefault(fila["id"], []).append((perfil, res.casa))
                 if res.casa:
                     altas.append((*par, res.puntuacion, res.motivo, momento))

@@ -14,8 +14,10 @@ import zipfile
 from . import db, net, progreso, vigilante
 from .matching import Perfil, terminos_para_consultas
 from .sources.oeffentlichevergabe import FuenteOeffentlicheVergabe
-from .paises import FUENTE_VECINOS
+from .paises import FUENTE_TENDERNED, FUENTE_USP, FUENTE_VECINOS, FUENTES_VECINOS
 from .sources.ted import FuenteTED, FuenteVecinos
+from .sources.tenderned import FuenteTenderNed
+from .sources.usp import FuenteUSP
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +34,10 @@ CONSTRUCTORES = {
         cpv, terminos, pais="DEU", dias_ventana=opciones.get("dias_ventana", 30)),
     FUENTE_VECINOS: lambda cpv, terminos, opciones: FuenteVecinos(
         cpv, terminos, meses_atras=opciones.get("meses_atras")),
+    FUENTE_TENDERNED: lambda cpv, terminos, opciones: FuenteTenderNed(
+        terminos, meses_atras=opciones.get("meses_atras")),
+    FUENTE_USP: lambda cpv, terminos, opciones: FuenteUSP(
+        terminos, meses_atras=opciones.get("meses_atras")),
 }
 
 FUENTES_DISPONIBLES = tuple(CONSTRUCTORES)
@@ -43,8 +49,9 @@ FUENTES_DISPONIBLES = tuple(CONSTRUCTORES)
 # de seguridad y para comprobar cobertura (`radar.py ingest --fuente ted`).
 #
 # Lo de Austria, Suiza y los Países Bajos también sale de TED, pero es otra fuente
-# (`FuenteVecinos`) y sí entra: ahí no hay nada con lo que solaparse.
-FUENTES_POR_DEFECTO = ("oeffentlichevergabe", FUENTE_VECINOS)
+# (`FuenteVecinos`) y sí entra. TenderNed y el portal austriaco añaden lo que no llega a TED;
+# lo que está en los dos se junta después (`db.unir_nacionales_con_ted`).
+FUENTES_POR_DEFECTO = ("oeffentlichevergabe", *FUENTES_VECINOS)
 
 # El mismo nombre, dicho para quien no ha visto nunca esta base. El técnico sigue siendo
 # el de `fuente.nombre`, que es el que hay que poder buscar en el log; este es el que se
@@ -53,6 +60,8 @@ TITULOS_FUENTE = {
     "oeffentlichevergabe": "der Bekanntmachungsservice des Bundes",
     "ted": "das Amtsblatt der Europäischen Union",
     FUENTE_VECINOS: "das EU-Amtsblatt für Österreich, die Schweiz und die Niederlande",
+    FUENTE_TENDERNED: "TenderNed, das Vergabeportal der Niederlande",
+    FUENTE_USP: "das Unternehmensserviceportal Österreichs",
 }
 
 # Meses de histórico que trae la carga inicial. Es la ventana con la que el conector
@@ -71,7 +80,7 @@ MESES_HISTORICO = 24
 ETAPAS_PRIMERA_CARGA = [
     {
         "etiqueta": "Was gerade läuft",
-        "fuentes": ["oeffentlichevergabe", FUENTE_VECINOS],
+        "fuentes": list(FUENTES_POR_DEFECTO),
         "historico": True,
         "opciones": {"meses_atras": 2, "con_eforms": True},
         "coste": "rund 300 MB Download und ein bis zwei Minuten Verarbeitung",
@@ -80,7 +89,7 @@ ETAPAS_PRIMERA_CARGA = [
     },
     {
         "etiqueta": "Zwei Jahre Historie",
-        "fuentes": ["oeffentlichevergabe", FUENTE_VECINOS],
+        "fuentes": list(FUENTES_POR_DEFECTO),
         "historico": True,
         "opciones": {"meses_atras": MESES_HISTORICO, "con_eforms": True},
         # La descarga la manda la línea de cada uno, y varía dos órdenes de magnitud: por
@@ -108,7 +117,7 @@ def construir_fuentes(nombres: list[str] | None, perfiles: list[Perfil],
                       *, dias_ventana: int = 30, opciones: dict | None = None) -> list:
     """Instancia los conectores pedidos.
 
-    A las fuentes que filtran en servidor (las dos de TED) se les pasan los CPV y términos
+    A las fuentes que filtran en servidor (todas menos la alemana) se les pasan los CPV y términos
     de los perfiles para no descargar el continente entero. El filtrado fino se hace
     después en local.
 
@@ -285,6 +294,10 @@ def _ingerir(con: sqlite3.Connection, fuentes: list, *, anios: list[int] | None,
         heredadas = db.heredar_bundesland_ted(con)
         if heredadas:
             log.info("%-28s %6d TED-Bekanntmachungen übernehmen das Bundesland", "bundesland ted", heredadas)
+    unidos = db.unir_nacionales_con_ted(con)
+    if unidos:
+        log.info("%-28s %6d Bekanntmachungen aus TenderNed und USP ihrem TED-Verfahren "
+                 "zugeordnet", "dedup national", unidos)
     # También después de la fusión: el anuncio de TED que acaba de entrar en el
     # procedimiento de un DBS pasa a serlo.
     db.propagar_sda(con)
