@@ -260,18 +260,21 @@ function pintarCobertura(c) {
   // «2024-10» -> «10/2024». Los nombres salen del dato: una fuente nueva aparece sola.
   const mes = (d) => d.split('-').reverse().join('/');
   const fuentes = (c.fuentes || []).filter((f) => f.desde);
-  const nombreHistorico = (f) => (f.fuente === 'ted:nachbarn'
-    ? 'TED (Österreich, Schweiz, Niederlande)' : ETIQUETA_FUENTE[f.fuente] || f.fuente);
+  const deVecinos = { 'ted:nachbarn': 'TED (Österreich, Schweiz, Niederlande)',
+                      tenderned: 'TenderNed (Niederlande)', usp: 'USP (Österreich)' };
+  const nombreHistorico = (f) => deVecinos[f.fuente] || ETIQUETA_FUENTE[f.fuente] || f.fuente;
   const historico = fuentes
     .map((f) => `${nombreHistorico(f)} ab ${mes(f.desde)}`).join(', ');
   const hayTed = fuentes.some((f) => f.fuente === 'ted');
 
   const puntos = [
-    ['Aus Österreich, der Schweiz und den Niederlanden kommen nur EU-weite Ausschreibungen.',
-     ' Sie stammen aus TED, dem Amtsblatt der EU. Was unter den Schwellenwerten liegt, steht ' +
-     'meist nur auf den nationalen Portalen (simap.ch, TenderNed und die österreichischen ' +
-     'Vergabeportale) und fehlt hier.'],
-    ['Aus diesen drei Ländern wird nur IT geladen – und was zu deinen Suchbegriffen passt.',
+    ['Kleinere Aufträge aus den Nachbarländern sind nur zum Teil dabei.',
+     ' Die EU-weiten Ausschreibungen stammen aus TED, dem Amtsblatt der EU. Was unter den ' +
+     'Schwellenwerten liegt, kommt für die Niederlande aus TenderNed und für Österreich aus ' +
+     'dem Unternehmensserviceportal (USP), aber nur, was zu deinen Suchbegriffen passt. Für ' +
+     'die Schweiz fehlt es: Es steht nur auf simap.ch.'],
+    ['Aus Österreich, der Schweiz und den Niederlanden wird nur IT geladen – und was zu ' +
+     'deinen Suchbegriffen passt.',
      ' Bei „Weitere Ausschreibungen“ und in der Auswertung siehst du dort also keine ' +
      'Bauleistungen oder Reinigung, bei Deutschland schon. Die Themen der IT sind ' +
      'vergleichbar, „Übrige Ausschreibungen“ nicht.'],

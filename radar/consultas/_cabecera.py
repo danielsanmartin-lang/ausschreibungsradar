@@ -149,7 +149,7 @@ NOMBRE_FUENTE = {
     "oeffentlichevergabe": "Bekanntmachungsservice",
     "oeffentlichevergabe:markterkundung": "Bekanntmachungsservice (Markterkundungen)",
     "ted": "TED",
-    paises.FUENTE_VECINOS: "TED (Österreich, Schweiz, Niederlande)",
+    **paises.NOMBRES_VECINOS,
 }
 
 

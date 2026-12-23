@@ -116,6 +116,8 @@ noch nicht selbst austauschen.
 |---|---|
 | **Bekanntmachungsservice** (`oeffentlichevergabe.de`, Beschaffungsamt des BMI) | die Hauptquelle; frei, ohne Schlüssel, Lizenz CC0 |
 | **TED: Österreich, Schweiz, Niederlande** (EU-Amtsblatt, Search API v3) | die Quelle für die drei Nachbarländer; frei, ohne Schlüssel |
+| **TenderNed** (Niederlande) | nationale Ausschreibungen und Marktkonsultationen, die nicht in TED stehen; frei, Lizenz CC0 |
+| **USP** (Unternehmensserviceportal, Österreich) | die amtliche Suche mit den kleineren Vergaben, die nicht in TED stehen; frei |
 | **TED: Deutschland** | vorhanden, aber ab Werk aus: Es bringt für Deutschland kaum Neues |
 
 Oberhalb der EU-Schwellenwerte ist die Veröffentlichung im Bekanntmachungsservice seit dem
@@ -138,8 +140,8 @@ python3 radar.py ingest --fuente ted --reiniciar-cursor --dias 365
 
 ### Österreich, Schweiz und Niederlande
 
-Der erste Abruf holt zwei Jahre (rund 14.000 Bekanntmachungen, etwa zwei Minuten), danach
-kommt nur noch Neues dazu. Drei Dinge sind anders als bei den deutschen Daten:
+Der erste Abruf holt zwei Jahre (rund 14.000 Bekanntmachungen, etwa fünf Minuten), danach
+kommt nur noch Neues dazu. Vier Dinge sind anders als bei den deutschen Daten:
 
 - **Geladen wird nur, was passen kann:** die IT-Bereiche nach CPV und alles, was einen
   deiner Suchbegriffe enthält. Wenn du die Suchbegriffe änderst, fragt der nächste Abruf
@@ -151,6 +153,9 @@ kommt nur noch Neues dazu. Drei Dinge sind anders als bei den deutschen Daten:
 - **Schweizer Beträge stehen in Euro**, umgerechnet zu einem festen Kurs, damit sie sich
   vergleichen lassen. Der veröffentlichte Betrag in Franken steht in der Detailansicht
   daneben.
+- **TenderNed und USP ergänzen TED.** Dort wird nur nach deinen Suchbegriffen gefragt, nicht
+  nach der ganzen IT. Was auch in TED steht, wird mit der TED-Bekanntmachung zu einem Vorgang
+  verbunden und erscheint nur einmal. Das USP bekommt höchstens eine Suche pro Sekunde.
 
 ---
 
@@ -214,9 +219,9 @@ Im Deutschen kommt es dabei auf drei Dinge an:
   Losbeschreibungen.
 - **Unterhalb der EU-Schwellenwerte** kann etwas fehlen; Direktaufträge werden oft gar
   nicht veröffentlicht.
-- **Aus Österreich, der Schweiz und den Niederlanden kommt nur, was in TED steht**, also vor
-  allem Aufträge oberhalb der Schwellenwerte. Kleinere, die nur auf simap.ch, TenderNed oder
-  den österreichischen Portalen stehen, fehlen.
+- **Kleinere Aufträge aus den Nachbarländern sind nur zum Teil dabei.** Für die Niederlande
+  und Österreich kommen sie aus TenderNed und dem USP, aber nur, wenn sie zu deinen
+  Suchbegriffen passen. Für die Schweiz fehlt, was nur auf simap.ch steht.
 - **Viele Bekanntmachungen nennen keinen Auftragswert.** Wer nach Auftragswert filtert,
   sieht sie nicht.
 - **Der Zuschlag kommt als eigene Bekanntmachung.** Wie lange eine Vergabestelle vom
@@ -269,6 +274,9 @@ radar.py                           Kommandozeile
 radar/sources/oeffentlichevergabe.py   Konnektor: Tage und Monate, Cache, OCDS
 radar/sources/eforms.py            was nur im eForms-XML steht
 radar/sources/ted.py               EU-Amtsblatt: Deutschland und die Nachbarländer
+radar/sources/tenderned.py         TenderNed: nationale Vergaben der Niederlande
+radar/sources/usp.py               Unternehmensserviceportal: Vergaben aus Österreich
+radar/sources/por_terminos.py      was beide gemeinsam haben
 radar/paises.py                    die Länder und der Kurs des Franken
 radar/idiomas.py                   Suchbegriffe auf Niederländisch, Französisch, Italienisch
 radar/model.py                     eine Bekanntmachung, quellenübergreifend
@@ -289,7 +297,7 @@ python3 -m unittest discover -s tests -t .
 ```
 
 Die Beispiele unter `tests/fixtures/` sind echte Downloads des Bekanntmachungsservice
-(CC0) und aus TED.
+(CC0), aus TED, aus TenderNed (CC0) und aus dem USP.
 
 ### Eine neue Version veröffentlichen
 
@@ -307,7 +315,7 @@ veröffentlicht ist, installiert es sich bei allen beim nächsten Öffnen.
    anlegen. Ohne ZIP können sich die Apps in „Programme“ nicht aktualisieren:
 
    ```bash
-   gh release create v2.17.0 "Ausschreibungsradar 2.17.0.zip" --title "v2.17.0 – …" --notes-file notizen.md
+   gh release create v2.18.0 "Ausschreibungsradar 2.18.0.zip" --title "v2.18.0 – …" --notes-file notizen.md
    ```
 
 Die Release-Notes erscheinen nach dem Update in der App, also auf Deutsch und für die

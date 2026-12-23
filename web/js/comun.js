@@ -68,6 +68,8 @@ const ETIQUETA_FUENTE = {
   'oeffentlichevergabe:markterkundung': 'Markterkundung',
   ted: 'TED',
   'ted:nachbarn': 'TED',
+  tenderned: 'TenderNed',
+  usp: 'USP',
 };
 
 // --- Países ----------------------------------------------------------------

@@ -23,6 +23,23 @@ PAISES = {
 # otro. Aparte, así cada uno lleva su propio cursor.
 FUENTE_VECINOS = "ted:nachbarn"
 
+# Los portales nacionales: lo que se publica en un solo país, casi todo por debajo del umbral
+# europeo, y que por tanto no está en TED. Suiza no tiene el suyo aquí: en simap.ch, de
+# nuestros temas, apenas había nada que no trajera ya TED.
+FUENTE_TENDERNED = "tenderned"
+FUENTE_USP = "usp"
+FUENTES_NACIONALES = (FUENTE_TENDERNED, FUENTE_USP)
+
+# Todas las de los vecinos.
+FUENTES_VECINOS = (FUENTE_VECINOS, *FUENTES_NACIONALES)
+
+# Cómo se llaman en las listas, los desplegables y el Excel.
+NOMBRES_VECINOS = {
+    FUENTE_VECINOS: "TED (Österreich, Schweiz, Niederlande)",
+    FUENTE_TENDERNED: "TenderNed (Niederlande)",
+    FUENTE_USP: "USP (Österreich)",
+}
+
 # TED usa ISO 3166 de tres letras.
 ISO3 = {"AUT": "AT", "CHE": "CH", "NLD": "NL"}
 
@@ -44,4 +61,4 @@ def validar(land: str | None) -> str | None:
 
 
 def es_vecino(fuente: str | None) -> bool:
-    return (fuente or "").startswith(FUENTE_VECINOS)
+    return fuente in FUENTES_VECINOS

@@ -375,8 +375,9 @@ function pintarPaises(d) {
   el.appendChild(tabla);
   nota(el, 'Klick auf ein Land, um die ganze Auswertung danach zu filtern.');
   const m = metodo(el);
-  nota(m, 'Aus Österreich, der Schweiz und den Niederlanden kommen nur EU-weite Ausschreibungen ' +
-          '(TED), aus Deutschland auch kleinere. Vergleiche deshalb die Zahl der Vorgänge ' +
+  nota(m, 'Aus Deutschland kommen auch kleinere Ausschreibungen, aus den Nachbarländern fast nur ' +
+          'EU-weite (TED); kleinere aus Österreich und den Niederlanden nur, wenn sie zu deinen ' +
+          'Suchbegriffen passen. Vergleiche deshalb die Zahl der Vorgänge ' +
           'und die Mediane nur mit Vorsicht.');
   const fuera = d.paises.filter((p) => p.excluidos);
   if (fuera.length) {

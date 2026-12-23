@@ -1,0 +1,140 @@
+{
+ "publicaties": [
+  {
+   "publicatieId": 438178,
+   "kenmerk": 609609,
+   "aanbestedingNaam": "Marktconsultatie Awareness- en E-learningplatform Informatiebeveiliging en Privacy VRK",
+   "opdrachtgeverNaam": "Veiligheidsregio Kennemerland",
+   "opdrachtBeschrijving": "Marktconsultatie ten behoeve van de voorgenomen aanbesteding van een awareness- en e-learningplatform voor informatiebeveiliging en privacy. De beoogde oplossing betreft een SaaS-platform inclusief trainingscontent, rapportages, managementinformatie, phishing-simulaties en overige functionaliteiten gericht op bewustwording en gedragsverandering. De marktconsultatie heeft als doel inzicht te verkri",
+   "publicatieDatum": "2026-09-01T15:29:18.807457",
+   "sluitingsDatum": "2026-09-25T23:59:59",
+   "typePublicatie": "Marktconsultatie",
+   "nationaalOfEuropeesCode": {
+    "code": "NL",
+    "omschrijving": "Nationaal"
+   },
+   "typeOpdrachtCode": {
+    "code": "D",
+    "omschrijving": "Diensten"
+   },
+   "procedureCode": {
+    "code": "MAC",
+    "omschrijving": "Marktconsultatie"
+   },
+   "cpvCodes": [
+    {
+     "isHoofdOpdracht": true,
+     "code": "80500000",
+     "omschrijving": "Opleidingsdiensten"
+    },
+    {
+     "isHoofdOpdracht": false,
+     "code": "72222300",
+     "omschrijving": "Diensten in verband met informatietechnologie"
+    }
+   ],
+   "isVroegtijdigBeeindigd": null,
+   "isGegund": false,
+   "trefwoord1": "Awareness, E-learning, Informatiebeveiliging, Privacy, Cybersecurity, Security Awareness, Phishing, Gedragsverandering, SaaS, Microsoft 365.",
+   "formType": "consultation"
+  },
+  {
+   "publicatieId": 380339,
+   "kenmerk": 529020,
+   "aanbestedingNaam": "Leerprogramma Privacy & Informatiebeveiliging",
+   "opdrachtgeverNaam": "Gemeente Velsen",
+   "opdrachtBeschrijving": "De gemeente Velsen is op zoek naar een leverancier die bewezen ervaring heeft met gemeenten en die ondersteunt bij het realiseren van duurzame gedragsverandering. Het doel is een eigentijds, doorlopend bewustwordingsprogramma dat de digitale weerbaarheid van medewerkers vergroot, zowel op het gebied van informatiebeveiliging als privacy. Daarbij staan interactieve en laagdrempelige leerinterventie",
+   "publicatieDatum": "2025-05-26T17:22:07.091409",
+   "sluitingsDatum": "2025-07-07T13:00:00",
+   "typePublicatie": "Vrijwillige aankondiging van een opdracht",
+   "nationaalOfEuropeesCode": {
+    "code": "NL",
+    "omschrijving": "Nationaal"
+   },
+   "typeOpdrachtCode": {
+    "code": "D",
+    "omschrijving": "Diensten"
+   },
+   "procedureCode": {
+    "code": "OPE",
+    "omschrijving": "Openbaar"
+   },
+   "cpvCodes": [
+    {
+     "isHoofdOpdracht": true,
+     "code": "80420000",
+     "omschrijving": "Diensten voor e-leren"
+    },
+    {
+     "isHoofdOpdracht": false,
+     "code": "72222300",
+     "omschrijving": "Diensten in verband met informatietechnologie"
+    }
+   ],
+   "isVroegtijdigBeeindigd": null,
+   "isGegund": true,
+   "trefwoord1": "\"Informatiebeveiliging\"",
+   "trefwoord2": "\"e-learing\"",
+   "trefwoord3": "\"cyber- en privacyrisico's\"",
+   "trefwoord4": "\"digitale weerbaarheid\"",
+   "trefwoord5": "\"geïntegreerd leerplatform\"",
+   "nutsCodes": [
+    {
+     "code": "NL323",
+     "omschrijving": "IJmond"
+    }
+   ],
+   "formType": "competition",
+   "referentieNummer": "VLS202504 – 2500094"
+  },
+  {
+   "publicatieId": 402408,
+   "kenmerk": 529020,
+   "aanbestedingNaam": "Leerprogramma Privacy & Informatiebeveiliging",
+   "opdrachtgeverNaam": "Gemeente Velsen",
+   "opdrachtBeschrijving": "De gemeente Velsen is op zoek naar een leverancier die bewezen ervaring heeft met gemeenten en die ondersteunt bij het realiseren van duurzame gedragsverandering. Het doel is een eigentijds, doorlopend bewustwordingsprogramma dat de digitale weerbaarheid van medewerkers vergroot, zowel op het gebied van informatiebeveiliging als privacy. Daarbij staan interactieve en laagdrempelige leerinterventie",
+   "publicatieDatum": "2025-11-24T14:44:17.052801",
+   "sluitingsDatum": "2025-07-07T13:00:00",
+   "typePublicatie": "Vrijwillig gunningsbericht",
+   "nationaalOfEuropeesCode": {
+    "code": "NL",
+    "omschrijving": "Nationaal"
+   },
+   "typeOpdrachtCode": {
+    "code": "D",
+    "omschrijving": "Diensten"
+   },
+   "procedureCode": {
+    "code": "OPE",
+    "omschrijving": "Openbaar"
+   },
+   "cpvCodes": [
+    {
+     "isHoofdOpdracht": true,
+     "code": "80420000",
+     "omschrijving": "Diensten voor e-leren"
+    },
+    {
+     "isHoofdOpdracht": false,
+     "code": "72222300",
+     "omschrijving": "Diensten in verband met informatietechnologie"
+    }
+   ],
+   "isVroegtijdigBeeindigd": null,
+   "isGegund": true,
+   "trefwoord1": "\"Informatiebeveiliging\"",
+   "trefwoord2": "\"e-learing\"",
+   "trefwoord3": "\"cyber- en privacyrisico's\"",
+   "trefwoord4": "\"digitale weerbaarheid\"",
+   "trefwoord5": "\"geïntegreerd leerplatform\"",
+   "nutsCodes": [
+    {
+     "code": "NL323",
+     "omschrijving": "IJmond"
+    }
+   ],
+   "formType": "result",
+   "referentieNummer": "VLS202504 – 2500094"
+  }
+ ]
+}
