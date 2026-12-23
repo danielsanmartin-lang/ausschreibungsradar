@@ -272,6 +272,7 @@ def _resumen_de_ventana(con: sqlite3.Connection, v: dict, periodo: str | None, *
             for f in con.execute(
                 f"""SELECT l.id, l.objeto, l.organo, l.importe_referencia,
                            l.fecha_limite_presentacion, l.fecha_publicacion, l.bundesland,
+                           l.land,
                            l.fuente, l.estado, l.procedimiento, l.adjudicatario,
                            COALESCE(r.estado, 'nuevo') AS estado_revision
                       FROM licitaciones l

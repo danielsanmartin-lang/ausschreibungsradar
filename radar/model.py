@@ -288,6 +288,8 @@ CAMPOS_FUERA_DE_HUELLA = frozenset({
     "prorroga_texto", "prorroga_meses",
     "nivel_admin", "organo_padre", "leitweg_id",
     "documentos",
+    # El país de un anuncio no cambia nunca, y dentro cambiaría la huella de toda la base.
+    "land",
 })
 
 
@@ -476,6 +478,8 @@ class Licitacion:
     nuts: str | None = None
     lugar: str | None = None
     bundesland: str | None = None
+    # El país de quien compra, con dos letras (ver `paises.PAISES`).
+    land: str = "DE"
 
     url_detalle: str | None = None
     urls_pliegos: list[str] = field(default_factory=list)

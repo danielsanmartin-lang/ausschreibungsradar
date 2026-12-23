@@ -9,7 +9,7 @@ import re
 import sqlite3
 from datetime import date
 
-from .. import db, enlaces
+from .. import db, enlaces, paises
 from ..model import (ESTADO_ADJUDICADA, ESTADO_EVALUACION, ESTADO_FORMALIZADA,
                      ESTADO_PREVIO, ESTADO_PUBLICADA, ESTADO_RESUELTA, ESTADOS_VIVOS)
 from ._comun import (nombre_de_empresa, _CERRADOS_SQL, _codigos_cpv, _condicion_viva, _DESDE_BANDEJA,
@@ -102,6 +102,7 @@ def _condiciones(
     solo_vivas: bool = True,
     cierran_en_dias: int | None = None,
     bundesland: str | None = None,
+    land: str | None = None,
     fuente: str | None = None,
     importe_min: float | None = None,
     busqueda: str | None = None,
@@ -179,6 +180,10 @@ def _condiciones(
     if bundesland:
         where.append("l.bundesland = ?")
         params.append(bundesland)
+    # Un país que no existe es un error y no «sin resultados»: lo dice quien valida.
+    if paises.validar(land):
+        where.append("l.land = ?")
+        params.append(land)
     if fuente:
         # Exacta: `oeffentlichevergabe` es el principio de `oeffentlichevergabe:markterkundung`,
         # y son dos opciones distintas del desplegable, cada una con su cifra.
@@ -248,6 +253,7 @@ FUENTES_BANDEJA = {
     "oeffentlichevergabe": "Bekanntmachungsservice",
     "oeffentlichevergabe:markterkundung": "Markterkundungen",
     "ted": "TED",
+    paises.FUENTE_VECINOS: "TED (Österreich, Schweiz, Niederlande)",
 }
 
 
@@ -513,6 +519,7 @@ def bandeja(
     solo_vivas: bool = True,
     cierran_en_dias: int | None = None,
     bundesland: str | None = None,
+    land: str | None = None,
     fuente: str | None = None,
     importe_min: float | None = None,
     busqueda: str | None = None,
@@ -544,7 +551,7 @@ def bandeja(
     """
     filtros = dict(
         perfil=perfil, estado_revision=estado_revision, solo_vivas=solo_vivas,
-        cierran_en_dias=cierran_en_dias, bundesland=bundesland, fuente=fuente,
+        cierran_en_dias=cierran_en_dias, bundesland=bundesland, land=land, fuente=fuente,
         importe_min=importe_min, busqueda=busqueda, solo_novedades=solo_novedades,
         con_plazo=con_plazo, sin_vencidas=sin_vencidas, solo_casan=solo_casan,
         puntuacion_min=puntuacion_min, cerradas=cerradas, fase=fase,

@@ -14,7 +14,8 @@ import zipfile
 from . import db, net, progreso, vigilante
 from .matching import Perfil, terminos_para_consultas
 from .sources.oeffentlichevergabe import FuenteOeffentlicheVergabe
-from .sources.ted import FuenteTED
+from .paises import FUENTE_VECINOS
+from .sources.ted import FuenteTED, FuenteVecinos
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +30,8 @@ CONSTRUCTORES = {
     ),
     "ted": lambda cpv, terminos, opciones: FuenteTED(
         cpv, terminos, pais="DEU", dias_ventana=opciones.get("dias_ventana", 30)),
+    FUENTE_VECINOS: lambda cpv, terminos, opciones: FuenteVecinos(
+        cpv, terminos, meses_atras=opciones.get("meses_atras")),
 }
 
 FUENTES_DISPONIBLES = tuple(CONSTRUCTORES)
@@ -38,7 +41,10 @@ FUENTES_DISPONIBLES = tuple(CONSTRUCTORES)
 # (VgV §10a Abs. 5), así que para Alemania TED no aporta registros nuevos y sí obliga a
 # reconciliar dos fuentes que se solapan casi del todo. Se mantiene disponible como red
 # de seguridad y para comprobar cobertura (`radar.py ingest --fuente ted`).
-FUENTES_POR_DEFECTO = ("oeffentlichevergabe",)
+#
+# Lo de Austria, Suiza y los Países Bajos también sale de TED, pero es otra fuente
+# (`FuenteVecinos`) y sí entra: ahí no hay nada con lo que solaparse.
+FUENTES_POR_DEFECTO = ("oeffentlichevergabe", FUENTE_VECINOS)
 
 # El mismo nombre, dicho para quien no ha visto nunca esta base. El técnico sigue siendo
 # el de `fuente.nombre`, que es el que hay que poder buscar en el log; este es el que se
@@ -46,6 +52,7 @@ FUENTES_POR_DEFECTO = ("oeffentlichevergabe",)
 TITULOS_FUENTE = {
     "oeffentlichevergabe": "der Bekanntmachungsservice des Bundes",
     "ted": "das Amtsblatt der Europäischen Union",
+    FUENTE_VECINOS: "das EU-Amtsblatt für Österreich, die Schweiz und die Niederlande",
 }
 
 # Meses de histórico que trae la carga inicial. Es la ventana con la que el conector
@@ -64,7 +71,7 @@ MESES_HISTORICO = 24
 ETAPAS_PRIMERA_CARGA = [
     {
         "etiqueta": "Was gerade läuft",
-        "fuentes": ["oeffentlichevergabe"],
+        "fuentes": ["oeffentlichevergabe", FUENTE_VECINOS],
         "historico": True,
         "opciones": {"meses_atras": 2, "con_eforms": True},
         "coste": "rund 300 MB Download und ein bis zwei Minuten Verarbeitung",
@@ -73,7 +80,7 @@ ETAPAS_PRIMERA_CARGA = [
     },
     {
         "etiqueta": "Zwei Jahre Historie",
-        "fuentes": ["oeffentlichevergabe"],
+        "fuentes": ["oeffentlichevergabe", FUENTE_VECINOS],
         "historico": True,
         "opciones": {"meses_atras": MESES_HISTORICO, "con_eforms": True},
         # La descarga la manda la línea de cada uno, y varía dos órdenes de magnitud: por
@@ -101,7 +108,7 @@ def construir_fuentes(nombres: list[str] | None, perfiles: list[Perfil],
                       *, dias_ventana: int = 30, opciones: dict | None = None) -> list:
     """Instancia los conectores pedidos.
 
-    A las fuentes que filtran en servidor (hoy solo TED) se les pasan los CPV y términos
+    A las fuentes que filtran en servidor (las dos de TED) se les pasan los CPV y términos
     de los perfiles para no descargar el continente entero. El filtrado fino se hace
     después en local.
 

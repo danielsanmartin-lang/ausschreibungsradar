@@ -2,12 +2,14 @@
 
 // --- Eventos ---------------------------------------------------------------
 
+llenarPaises();
+
 let debounce;
 $('q').addEventListener('input', () => {
   clearTimeout(debounce);
   debounce = setTimeout(() => cargarLista(), 300);
 });
-for (const id of ['perfil', 'estado', 'bundesland', 'importe_min', 'orden', 'vivas']) {
+for (const id of ['perfil', 'estado', 'land', 'bundesland', 'importe_min', 'orden', 'vivas']) {
   $(id).addEventListener('change', () => {
     // Tocar un filtro a mano deja de corresponder a ningún contador de la cabecera.
     if (id !== 'orden') {
@@ -64,24 +66,28 @@ $('panel-fondo').addEventListener('click', cerrarCajon);
 for (const b of document.querySelectorAll('.tab[data-vista]')) {
   b.addEventListener('click', () => mostrarVista(b.dataset.vista));
 }
-$('analitica-perfil').addEventListener('change', () => {
-  ambitoAnalitica = $('analitica-perfil').value;
+alCambiarAmbito('analitica', (ambito) => {
+  ambitoAnalitica = ambito;
   cargarAnalitica();
 });
 // «Nur von Partnern» en Vencimientos (los partners se marcan en Adjudicatarios).
 $('vencimientos-partners').addEventListener('change', () => cargarVencimientos());
+$('vencimientos-land').addEventListener('change', () => {
+  paisVencimiento = $('vencimientos-land').value;
+  cargarVencimientos();
+});
 $('vencimientos-orden').addEventListener('change', () => {
   try {
     localStorage.setItem(ORDEN_VENCIMIENTOS, $('vencimientos-orden').value);
   } catch { /* sin almacén, volverá al de fábrica al recargar */ }
   cargarVencimientos();
 });
-$('adjudicatarios-ambito').addEventListener('change', () => {
-  ambitoAdjudicatarios = $('adjudicatarios-ambito').value;
+alCambiarAmbito('adjudicatarios', (ambito) => {
+  ambitoAdjudicatarios = ambito;
   cargarAdjudicatarios();
 });
-$('organismos-ambito').addEventListener('change', () => {
-  ambitoOrganismos = $('organismos-ambito').value;
+alCambiarAmbito('organismos', (ambito) => {
+  ambitoOrganismos = ambito;
   cargarOrganismos();
 });
 let debounceOrganismos;
@@ -97,9 +103,9 @@ $('adjudicatarios-q').addEventListener('input', () => {
 // Cambiar el ámbito de una ficha es mirar la misma con otros ojos, no ir a otra: no se
 // apila en «Volver».
 for (const tipo of ['organismo', 'competidor']) {
-  $(`${tipo}-ambito`).addEventListener('change', () => {
+  alCambiarAmbito(tipo, (ambito) => {
     if (!fichaActual) return;
-    fichaActual = { ...fichaActual, ambito: $(`${tipo}-ambito`).value };
+    fichaActual = { ...fichaActual, ambito };
     cargarFicha();
   });
 }
@@ -116,7 +122,7 @@ $('otras-q').addEventListener('input', () => {
   clearTimeout(debounceOtras);
   debounceOtras = setTimeout(() => cargarOtras(), 300);
 });
-for (const id of ['otras-bundesland', 'otras-tipo', 'otras-importe', 'otras-orden', 'otras-vivas',
+for (const id of ['otras-land', 'otras-bundesland', 'otras-tipo', 'otras-importe', 'otras-orden', 'otras-vivas',
                   'otras-descartadas']) {
   $(id).addEventListener('change', () => cargarOtras());
 }

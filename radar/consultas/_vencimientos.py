@@ -49,7 +49,8 @@ ESTADOS_PROSPECCION = ("pendiente", "siguiendo", "descartado")
 ORDENES_VENCIMIENTOS = ("fecha", "encaje")
 
 
-def _expedientes_prospeccion(con: sqlite3.Connection, perfil: str | None) -> list[dict]:
+def _expedientes_prospeccion(con: sqlite3.Connection, perfil: str | None,
+                             land: str | None = None) -> list[dict]:
     """Un registro por EXPEDIENTE que case con tus perfiles (o con uno), con lo que hace
     falta para prospectar: incumbente, importe, fin y en qué punto está el contacto.
 
@@ -62,8 +63,12 @@ def _expedientes_prospeccion(con: sqlite3.Connection, perfil: str | None) -> lis
     pestaña tardaba 17 s en lugar de centésimas.
     """
     filtro, params = ("AND m.perfil = ?", [perfil]) if perfil else ("", [])
+    if land:
+        filtro += " AND l.land = ?"
+        params.append(land)
     filas = con.execute(
         f"""SELECT {_GRUPO} AS clave, l.id, l.objeto, l.organo, l.nif_organo, l.bundesland,
+                   l.land,
                    l.fuente, l.url_detalle, l.adjudicatario, l.fecha_adjudicacion,
                    l.duracion_meses, l.fecha_inicio_ejecucion, l.fecha_fin_prevista,
                    {FIN_SQL} AS fecha_fin, {ORIGEN_FIN_SQL} AS fin_origen,
@@ -185,7 +190,8 @@ def _casa_busqueda_prospeccion(e: dict, palabras: list[str]) -> bool:
 
 
 def vencimientos(con: sqlite3.Connection, *, meses: int = 6, limite: int = 200,
-                 perfil: str | None = None, ver_descartados: bool = False,
+                 perfil: str | None = None, land: str | None = None,
+                 ver_descartados: bool = False,
                  q: str | None = None, solo_partners: bool = False, orden: str = "fecha",
                  limite_apartados: int | None = LIMITE_SECCION_PROSPECCION) -> dict:
     """La lista de prospección: contratos ya adjudicados que vencen pronto.
@@ -218,7 +224,8 @@ def vencimientos(con: sqlite3.Connection, *, meses: int = 6, limite: int = 200,
 
     if orden not in ORDENES_VENCIMIENTOS:
         raise ValueError(f"Ungültige Sortierung: {orden}. Erlaubt: {', '.join(ORDENES_VENCIMIENTOS)}")
-    expedientes = _expedientes_prospeccion(con, perfil)
+    ambito = Ambito.de(perfil=perfil, land=land)
+    expedientes = _expedientes_prospeccion(con, ambito.perfil, ambito.land)
     # Las renovaciones se buscan antes de filtrar: «después publicó» tiene que mirar todo
     # lo del órgano, no solo lo que casa con la búsqueda.
     _marcar_renovaciones(expedientes)
@@ -302,7 +309,7 @@ def vencimientos(con: sqlite3.Connection, *, meses: int = 6, limite: int = 200,
                             if e["fecha_fin"][:10] <= limites[m])}
             for m in VENTANAS_VENCIMIENTO
         ],
-        "por_mes": vencimientos_por_mes(con, Ambito.de(perfil=perfil) if perfil else None),
+        "por_mes": vencimientos_por_mes(con, ambito),
         "vencidos": vencidos[:limite_apartados],
         "vencidos_total": len(vencidos),
         "meses_vencidos": MESES_VENCIDOS,

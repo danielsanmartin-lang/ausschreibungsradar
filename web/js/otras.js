@@ -85,6 +85,7 @@ function queryOtras(extra = {}) {
   const p = new URLSearchParams({
     q: $('otras-q').value.trim(),
     categorias: [...otrasTemas].join(','),
+    land: $('otras-land').value,
     bundesland: $('otras-bundesland').value,
     tipo: $('otras-tipo').value,
     importe_min: $('otras-importe').value,
@@ -100,6 +101,7 @@ function queryOtras(extra = {}) {
 let cargandoMasOtras = false;
 
 async function cargarOtras(reset = true) {
+  ajustarBundesland('otras-land', 'otras-bundesland');
   // Ver `cargandoMas`: lo mismo para «Mehr laden» de esta pestaña.
   if (!reset && cargandoMasOtras) return;
   const carga = reset

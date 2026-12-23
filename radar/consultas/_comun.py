@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from .. import categorias
+from .. import categorias, paises
 from ..model import (ESTADO_ADJUDICADA, ESTADO_ANULADA, ESTADO_FORMALIZADA, ESTADO_PREVIO,
                      ESTADO_RESUELTA, ESTADOS_VIVOS, ORIGEN_FIN_PUBLICADA, plegar_ss)
 
@@ -413,17 +413,22 @@ class Ambito:
     `resto` no se admite a propósito: son cientos de miles de fichas de obras, limpieza y
     suministros, la primera Analítica tardaría decenas de segundos y no diría nada del
     mercado que interesa aquí.
+
+    `land` recorta cualquiera de los tres a un país («AT»). Va dentro del ámbito, y no como
+    un filtro aparte, para que ningún bloque, ficha ni desglose se lo pueda dejar.
     """
 
     perfil: str | None = None
     categoria: str | None = None
+    land: str | None = None
 
     @classmethod
-    def de(cls, perfil: str | None = None, categoria: str | None = None) -> "Ambito":
+    def de(cls, perfil: str | None = None, categoria: str | None = None,
+           land: str | None = None) -> "Ambito":
         if categoria and categoria not in categorias.AMBITOS_ANALITICA:
             raise ValueError(f"Unbekanntes oder nicht auswertbares Thema: {categoria}")
         return cls(perfil=None if categoria else (perfil or None),
-                   categoria=categoria or None)
+                   categoria=categoria or None, land=paises.validar(land))
 
     @property
     def mercado(self) -> bool:
@@ -431,9 +436,9 @@ class Ambito:
 
     @property
     def etiqueta(self) -> str:
-        if self.categoria:
-            return categorias.NOMBRES[self.categoria]
-        return self.perfil or "Alle Suchprofile"
+        nombre = (categorias.NOMBRES[self.categoria] if self.categoria
+                  else self.perfil or "Alle Suchprofile")
+        return f"{nombre} · {paises.PAISES[self.land]}" if self.land else nombre
 
     def fichas(self) -> tuple[str, list]:
         """Un SELECT con una fila por ficha del ámbito: `lid` y su puntuación `punt`.
@@ -441,6 +446,15 @@ class Ambito:
         La puntuación solo existe para los perfiles; en una temática va a NULL, y los
         bloques que dependen de ella (la cartera) no se calculan.
         """
+        sub, params = self._fichas_sin_pais()
+        if self.land:
+            # `CROSS JOIN` para que entre por el ámbito, como en `_expedientes_prospeccion`.
+            sub = (f"SELECT x.lid, x.punt FROM ({sub}) x"
+                   " CROSS JOIN licitaciones p ON p.id = x.lid WHERE p.land = ?")
+            params = [*params, self.land]
+        return sub, params
+
+    def _fichas_sin_pais(self) -> tuple[str, list]:
         if self.categoria == categorias.TODA_LA_IT:
             claves = list(categorias.POR_CLAVE)
             marcas = ", ".join("?" * len(claves))
@@ -469,6 +483,9 @@ def _entrada_expedientes(ambito: Ambito | None = None,
     que escribirlo: confiado al planificador, cualquier filtro de fecha en el WHERE le
     hace preferir `idx_lic_pub` y recorrer las 673.755 licitaciones en vez de las 3.705
     de `matches`. Y el perfil va dentro de ese subquery para que siga entrando por ahí.
+    Tampoco basta con escribirlo: con un filtro de estado volvía a dar la vuelta al cruce y
+    entraba por `idx_lic_estado`, todas las abiertas de Alemania para contar un perfil. Por
+    eso es un `CROSS JOIN`, que en SQLite fija el orden: de 14 s a unas milésimas.
     Con una temática es lo mismo, entrando por `categorias` e `idx_cat_categoria`: son
     unos miles de fichas por temática y 84.000 en toda la IT.
 
@@ -483,7 +500,7 @@ def _entrada_expedientes(ambito: Ambito | None = None,
     sub, params = (ambito or Ambito()).fichas()
     return (
         f" FROM ({sub}) mm"
-        " JOIN licitaciones l ON l.id = mm.lid"
+        " CROSS JOIN licitaciones l ON l.id = mm.lid"
         " LEFT JOIN revisiones r ON r.licitacion_id = l.id"
         f"{joins}"
         " WHERE COALESCE(r.estado, 'nuevo') != 'descartado'"
@@ -656,7 +673,7 @@ def _anuncios_del_ambito(con, ambito: Ambito | None, condicion: str = "",
     entrada, p_entrada = _entrada_expedientes(ambito)
     viva, p_viva = _condicion_viva()
     return con.execute(
-        f"SELECT l.id, {_GRUPO} AS g, l.organo, l.nif_organo, l.bundesland, l.objeto,"
+        f"SELECT l.id, {_GRUPO} AS g, l.organo, l.nif_organo, l.bundesland, l.land, l.objeto,"
         " l.fuente, l.estado, l.procedimiento,"
         " l.fecha_publicacion, l.fecha_limite_presentacion, l.adjudicatario,"
         " l.nif_adjudicatario,"

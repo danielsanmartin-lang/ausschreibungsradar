@@ -190,11 +190,13 @@ class TestPostProceso(unittest.TestCase):
 class TestConstruirFuentes(unittest.TestCase):
     PERFILES = [Perfil(nombre="p", terminos_fuertes=["sensibilisier"])]
 
-    def test_por_defecto_solo_el_servicio_aleman(self):
-        """TED repite lo que ya trae el Bekanntmachungsservice: se pide a mano o no se pide."""
-        (f,) = pipeline.construir_fuentes(None, self.PERFILES)
-        self.assertIsInstance(f, FuenteOeffentlicheVergabe)
-        self.assertEqual(f.nombre, "oeffentlichevergabe")
+    def test_por_defecto_el_servicio_aleman_y_los_vecinos(self):
+        """El TED alemán no: repite lo que ya trae el Bekanntmachungsservice, así que se pide a
+        mano o no se pide."""
+        aleman, vecinos = pipeline.construir_fuentes(None, self.PERFILES)
+        self.assertIsInstance(aleman, FuenteOeffentlicheVergabe)
+        self.assertEqual(aleman.nombre, "oeffentlichevergabe")
+        self.assertEqual(vecinos.nombre, "ted:nachbarn")
 
     def test_ted_a_peticion(self):
         (f,) = pipeline.construir_fuentes(["ted"], self.PERFILES)

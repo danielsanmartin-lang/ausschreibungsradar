@@ -241,6 +241,13 @@ class TestAdjudicatarios(Base):
         self.alta("otra", adjudicatario="Telefónica Soluciones AG",
                   importe_adjudicacion=5_000.0)
 
+    def test_un_acuerdo_marco_no_corta_la_lista(self):
+        """El tope era el número de anuncios, y un acuerdo marco trae varias empresas."""
+        self.alta("marco", adjudicatario=" · ".join(f"Marco{i} AG" for i in range(12)))
+        d = consultas.adjudicatarios(self.con, limite=100)
+        self.assertEqual(d["total"], d["distintos"])
+        self.assertEqual(sum(e["empresa"].startswith("Marco") for e in d["items"]), 12)
+
     def test_busca_sin_acentos_ni_razon_social(self):
         d = consultas.adjudicatarios(self.con, q="telefonica")
         self.assertEqual([e["empresa"] for e in d["items"]], ["Telefónica Soluciones AG"])

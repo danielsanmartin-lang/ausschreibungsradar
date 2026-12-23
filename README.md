@@ -1,9 +1,10 @@
 # Ausschreibungsradar
 
-Findet öffentliche Ausschreibungen aus Deutschland zu **Security Awareness,
-Phishing-Simulation, Schulungen und E-Mail-Sicherheit** und legt sie in einen
-Posteingang, den du abarbeiten kannst. Dazu kommt der Blick auf den Markt: wer gewinnt,
-welche Verträge bald enden und wann neu ausgeschrieben wird.
+Findet öffentliche Ausschreibungen aus Deutschland, Österreich, der Schweiz und den
+Niederlanden zu **Security Awareness, Phishing-Simulation, Schulungen und
+E-Mail-Sicherheit** und legt sie in einen Posteingang, den du abarbeiten kannst. Dazu
+kommt der Blick auf den Markt: wer gewinnt, welche Verträge bald enden und wann neu
+ausgeschrieben wird.
 
 Es hängt an keinem CRM und an keinen fremden Notizen. Alles lebt in diesem Ordner, ohne
 Konto, ohne Schlüssel und ohne Abhängigkeiten außer Python.
@@ -114,7 +115,8 @@ noch nicht selbst austauschen.
 | Quelle | Rolle |
 |---|---|
 | **Bekanntmachungsservice** (`oeffentlichevergabe.de`, Beschaffungsamt des BMI) | die Hauptquelle; frei, ohne Schlüssel, Lizenz CC0 |
-| **TED** (EU-Amtsblatt, Search API v3) | vorhanden, aber ab Werk aus: Es bringt für Deutschland kaum Neues |
+| **TED: Österreich, Schweiz, Niederlande** (EU-Amtsblatt, Search API v3) | die Quelle für die drei Nachbarländer; frei, ohne Schlüssel |
+| **TED: Deutschland** | vorhanden, aber ab Werk aus: Es bringt für Deutschland kaum Neues |
 
 Oberhalb der EU-Schwellenwerte ist die Veröffentlichung im Bekanntmachungsservice seit dem
 25.10.2023 Pflicht (§ 10a VgV). Darunter liefern viele Plattformen der Länder und
@@ -128,11 +130,27 @@ Zuschlagskriterien, Verlängerungen und die Kontakte der Vergabestelle.
 Der Dienst stellt nur **abgeschlossene Tage** bereit: Was heute veröffentlicht wird,
 siehst du morgen.
 
-TED einmal mit abfragen:
+Das deutsche TED einmal mit abfragen:
 
 ```bash
 python3 radar.py ingest --fuente ted --reiniciar-cursor --dias 365
 ```
+
+### Österreich, Schweiz und Niederlande
+
+Der erste Abruf holt zwei Jahre (rund 14.000 Bekanntmachungen, etwa zwei Minuten), danach
+kommt nur noch Neues dazu. Drei Dinge sind anders als bei den deutschen Daten:
+
+- **Geladen wird nur, was passen kann:** die IT-Bereiche nach CPV und alles, was einen
+  deiner Suchbegriffe enthält. Wenn du die Suchbegriffe änderst, fragt der nächste Abruf
+  die zwei Jahre deshalb neu ab.
+- **Deine Suchbegriffe gelten auch auf Niederländisch, Französisch und Italienisch.** Zu den
+  gängigen Fachwörtern kennt die App die Entsprechungen (`radar/idiomas.py`), etwa
+  `informatiebeveiliging` zu `informationssicherheit`. An den deutschen Treffern ändert das
+  nichts.
+- **Schweizer Beträge stehen in Euro**, umgerechnet zu einem festen Kurs, damit sie sich
+  vergleichen lassen. Der veröffentlichte Betrag in Franken steht in der Detailansicht
+  daneben.
 
 ---
 
@@ -141,8 +159,9 @@ python3 radar.py ingest --fuente ted --reiniciar-cursor --dias 365
 - **Heute:** vorgemerkte Anrufe, Änderungen an Beobachtetem, ablaufende Fristen und
   baldige Neuausschreibungen.
 - **Posteingang:** was zu deinen Suchprofilen passt, eine Karte je Vorgang. Jede Karte
-  sagt, warum sie da ist. „Beobachten“, „Abgegeben“ und „Verwerfen“ gelten für den ganzen
-  Vorgang, also auch für spätere Korrekturen und den Zuschlag.
+  sagt, warum sie da ist und aus welchem Land sie kommt; „Land“ zeigt nur eines davon.
+  „Beobachten“, „Abgegeben“ und „Verwerfen“ gelten für den ganzen Vorgang, also auch für
+  spätere Korrekturen und den Zuschlag.
 - **Überblick:** was seit dem letzten Abruf, der letzten Woche oder dem letzten Monat neu
   ist.
 - **Weitere Ausschreibungen:** alles, was nicht zu deinen Profilen passt, nach Themen
@@ -156,7 +175,8 @@ python3 radar.py ingest --fuente ted --reiniciar-cursor --dias 365
   Stelle, Favoriten und Partnern. `GmbH`, `GmbH & Co. KG`, `ARGE` und andere
   Schreibweisen einer Firma zählen zusammen.
 - **Auswertung:** Auftragswerte, Preisabschläge, Zahl der Angebote, Fristen und Laufzeiten,
-  dazu eine Karte der Bundesländer. Jede Zahl lässt sich anklicken und zeigt ihre
+  für alle Länder oder eines davon, dazu der Vergleich der Länder und eine Karte der
+  deutschen Bundesländer. Jede Zahl lässt sich anklicken und zeigt ihre
   Vorgänge.
 
 Die Listen gibt es als Excel, den Posteingang auch als CSV, Auswertung und Profile als
@@ -194,6 +214,9 @@ Im Deutschen kommt es dabei auf drei Dinge an:
   Losbeschreibungen.
 - **Unterhalb der EU-Schwellenwerte** kann etwas fehlen; Direktaufträge werden oft gar
   nicht veröffentlicht.
+- **Aus Österreich, der Schweiz und den Niederlanden kommt nur, was in TED steht**, also vor
+  allem Aufträge oberhalb der Schwellenwerte. Kleinere, die nur auf simap.ch, TenderNed oder
+  den österreichischen Portalen stehen, fehlen.
 - **Viele Bekanntmachungen nennen keinen Auftragswert.** Wer nach Auftragswert filtert,
   sieht sie nicht.
 - **Der Zuschlag kommt als eigene Bekanntmachung.** Wie lange eine Vergabestelle vom
@@ -245,7 +268,9 @@ Reine Standardbibliothek, dazu HTML, CSS und JavaScript ohne Framework und ohne 
 radar.py                           Kommandozeile
 radar/sources/oeffentlichevergabe.py   Konnektor: Tage und Monate, Cache, OCDS
 radar/sources/eforms.py            was nur im eForms-XML steht
-radar/sources/ted.py               EU-Amtsblatt
+radar/sources/ted.py               EU-Amtsblatt: Deutschland und die Nachbarländer
+radar/paises.py                    die Länder und der Kurs des Franken
+radar/idiomas.py                   Suchbegriffe auf Niederländisch, Französisch, Italienisch
 radar/model.py                     eine Bekanntmachung, quellenübergreifend
 radar/matching.py                  Suchprofile und die Begründung je Treffer
 radar/categorias.py                Themen unter „Weitere Ausschreibungen“
@@ -264,7 +289,7 @@ python3 -m unittest discover -s tests -t .
 ```
 
 Die Beispiele unter `tests/fixtures/` sind echte Downloads des Bekanntmachungsservice
-(CC0).
+(CC0) und aus TED.
 
 ### Eine neue Version veröffentlichen
 

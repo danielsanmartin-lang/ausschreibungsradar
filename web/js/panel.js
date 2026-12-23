@@ -79,7 +79,7 @@ function estadoBandeja() {
   return {
     kpiActivo, cierranEnDias, sinVencidas, soloNovedades, filtroAnalitica,
     q: $('q').value, perfil: $('perfil').value, estado: $('estado').value,
-    bundesland: $('bundesland').value, importe_min: $('importe_min').value, orden: $('orden').value,
+    land: $('land').value, bundesland: $('bundesland').value, importe_min: $('importe_min').value, orden: $('orden').value,
     vivas: $('vivas').checked, conPlazo: $('con-plazo').checked, mas: valoresMasFiltros(),
   };
 }
@@ -89,6 +89,7 @@ function restaurarBandeja(e) {
   $('q').value = e.q;
   $('perfil').value = e.perfil;
   $('estado').value = e.estado;
+  $('land').value = e.land;
   $('bundesland').value = e.bundesland;
   $('importe_min').value = e.importe_min;
   $('orden').value = e.orden;
@@ -445,6 +446,11 @@ async function abrirPanel(id) {
     : '';
   const hayContacto = Boolean(d.organo_telefono || d.organo_email || d.organo_web || d.organo_perfil_url);
   const compTexto = textoCompetenciaPanel(d);
+  // Lo publicado en otra moneda, al lado de su importe en euros. Es el del Zuschlag si lo
+  // hay y, si no, el del valor estimado: el servidor solo guarda uno.
+  const original = d.importe_original;
+  const enSuMoneda = original
+    ? ` (veröffentlicht: ${fmtEntero(original.importe)} ${original.moneda})` : '';
 
   const campos = [
     ['Vergabestelle', d.organo],
@@ -459,7 +465,7 @@ async function abrirPanel(id) {
     // `importe_referencia` es esa misma cifra y aquí no se repite; sin ninguna de las
     // dos, «kein Wert angegeben», como siempre.
     ['Geschätzter Auftragswert', (d.valor_estimado || d.importe_sin_iva || !d.importe_adjudicacion)
-      ? fmtImporte(d.importe_referencia) : ''],
+      ? fmtImporte(d.importe_referencia) + (d.importe_adjudicacion ? '' : enSuMoneda) : ''],
     // Sin fecha, fuera: `fmtFecha` devuelve «—» y el filtro de abajo no lo quitaba, así
     // que un contrato adjudicado enseñaba «Angebotsfrist —».
     [d.sda ? 'Aufnahme möglich bis' : 'Angebotsfrist',
@@ -470,6 +476,7 @@ async function abrirPanel(id) {
     ['Status', nombreEstado(d.estado)],
     ['Verfahrensart', d.procedimiento],
     ['Auftragsart', d.tipo_contrato],
+    ['Land', d.land ? paisConBandera(d.land) : ''],
     ['Ort', [d.lugar, d.bundesland].filter(Boolean).join(' · ')],
     ['CPV', (d.cpv || []).join(', ')],
     ['Thema', (d.categorias || []).map(nombreTema).join(' · ')],
@@ -478,7 +485,7 @@ async function abrirPanel(id) {
     ['Register-Nr. Auftragnehmer', d.nif_adjudicatario],
     // El adjudicado es el que enseñan las tarjetas de Vencimientos, y sin él las dos
     // cifras no cuadraban.
-    ['Zuschlagswert', d.importe_adjudicacion ? fmtImporte(d.importe_adjudicacion) : ''],
+    ['Zuschlagswert', d.importe_adjudicacion ? fmtImporte(d.importe_adjudicacion) + enSuMoneda : ''],
     ['Wettbewerb', compTexto],
     // Cuándo acaba el contrato adjudicado: lo que mira Vencimientos. Si la fuente no lo
     // publica y se ha estimado, la etiqueta lo dice (ver `explicacionFin`).

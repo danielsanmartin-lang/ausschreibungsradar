@@ -4,6 +4,7 @@
 
 let mesesVencimiento = 6;
 let perfilVencimiento = '';
+let paisVencimiento = '';
 // El orden elegido, entre una apertura y otra. De fábrica, lo que mejor encaja primero.
 const ORDEN_VENCIMIENTOS = 'orden-vencimientos';
 
@@ -109,6 +110,7 @@ async function cargarVencimientos() {
   const params = (extra = {}) => {
     const p = new URLSearchParams({ meses });
     if (perfilVencimiento) p.set('perfil', perfilVencimiento);
+    if (paisVencimiento) p.set('land', paisVencimiento);
     if (q) p.set('q', q);
     for (const [k, v] of Object.entries(extra)) if (v) p.set(k, v);
     return p.toString();
@@ -157,7 +159,8 @@ async function cargarVencimientos() {
     bloque.appendChild(calendarioRenovaciones(d.por_mes, (mes) => irADesglose({
       origen: 'vencimientos', bloque: 'meses', clave: mes, unidad: 'contratos',
       titulo: 'Kalender der Vertragsenden', elemento: `Vertragsende ${nombreMes(mes)}`,
-      periodo: perfilVencimiento ? `Suchprofil „${perfilVencimiento}“` : '' })));
+      periodo: [perfilVencimiento && `Suchprofil „${perfilVencimiento}“`,
+                nombrePais(paisVencimiento)].filter(Boolean).join(' · ') })));
     calendario.appendChild(bloque);
   }
 
@@ -186,6 +189,9 @@ async function cargarVencimientos() {
       .filter(Boolean).join(' ');
     cont.appendChild(crear('p', 'vacio',
       `In den nächsten ${meses} Monaten läuft nichts ${que} aus. Versuch es mit einem längeren Zeitraum.`));
+  } else if (!d.items.length && paisVencimiento) {
+    cont.appendChild(crear('p', 'vacio',
+      `In den nächsten ${meses} Monaten läuft in diesem Land nichts aus, was zu deinen Suchprofilen passt.`));
   } else if (!d.items.length) {
     cont.innerHTML = `<p class="vacio">In den nächsten ${meses} Monaten läuft nichts aus.
       Dafür braucht es ältere Zuschläge, also Historie:
@@ -384,6 +390,7 @@ function tarjetaProspecto(it, tipo) {
       'von etwas anderem. Sieh vor dem Anruf hinein.');
     meta.appendChild(e);
   }
+  if (it.land) meta.appendChild(pildoraPais(it.land));
   if (it.bundesland) meta.appendChild(pildora(it.bundesland));
   // Lo primero que el mismo órgano ha publicado después en tus perfiles: puede ser la
   // renovación —y entonces ya no hay que llamar, hay que presentarse— o algo distinto.

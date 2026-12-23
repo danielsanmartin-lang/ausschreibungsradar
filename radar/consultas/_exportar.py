@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from .. import paises
 from ..model import (ESTADO_ADJUDICADA, ESTADO_ANULADA, ESTADO_DESCONOCIDO, ESTADO_EVALUACION,
                      ESTADO_FORMALIZADA, ESTADO_PREVIO, ESTADO_PUBLICADA, ESTADO_RESUELTA)
 from ._comun import Ambito
@@ -41,7 +42,7 @@ def _columnas_prospeccion():
         Columna("Passung", ancho=9),
         Columna("Gegenstand", ancho=60), Columna("Beschreibung", ancho=60),
         Columna("Vergabestelle", ancho=40), Columna("Register-Nr. der Vergabestelle", ancho=16),
-        Columna("Bundesland", ancho=20), Columna("Bestandsanbieter", ancho=36),
+        Columna("Land", ancho=13), Columna("Bundesland", ancho=20), Columna("Bestandsanbieter", ancho=36),
         Columna("Auftragswert (€)", EUROS, 14), Columna("Laufzeit (Monate)", ENTERO, 9),
         Columna("Verlängerung", ancho=26), Columna("Angebote", ENTERO, 9),
         Columna("Zuschlag am", FECHA, 11), Columna("Erste Veröffentlichung", FECHA, 12),
@@ -65,7 +66,8 @@ def _fila_prospeccion(e: dict) -> list:
         e.get("fecha_fin"), e.get("dias_para_vencer"),
         _ETIQUETA_ORIGEN_FIN.get(e.get("fin_origen"), ""), explicar_fin(e),
         _ETIQUETA_ENCAJE.get(e.get("encaje"), ""),
-        e["objeto"], e.get("descripcion"), e["organo"], e.get("nif_organo"), e["bundesland"],
+        e["objeto"], e.get("descripcion"), e["organo"], e.get("nif_organo"),
+        paises.PAISES.get(e.get("land")), e["bundesland"],
         e["adjudicatario"], round(e["importe"], 2) if e["importe"] else None,
         round(e["duracion_meses"]) if e["duracion_meses"] else None,
         e.get("prorroga_texto"), e.get("num_ofertas"),
@@ -83,6 +85,7 @@ def _fila_prospeccion(e: dict) -> list:
 
 
 def prospeccion_excel(con: sqlite3.Connection, *, meses: int = 6, perfil: str | None = None,
+                      land: str | None = None,
                       ver_descartados: bool = False, q: str | None = None,
                       solo_partners: bool = False, orden: str = "fecha") -> bytes:
     """La lista de Vencimientos en un `.xlsx`: la ventana elegida, lo vencido hace poco, lo
@@ -91,7 +94,7 @@ def prospeccion_excel(con: sqlite3.Connection, *, meses: int = 6, perfil: str | 
     Con `q` o `solo_partners`, solo lo que se ve en pantalla."""
     from ..excel import Hoja, libro
 
-    v = vencimientos(con, meses=meses, perfil=perfil, limite=100_000,
+    v = vencimientos(con, meses=meses, perfil=perfil, land=land, limite=100_000,
                      ver_descartados=ver_descartados, q=q, solo_partners=solo_partners,
                      orden=orden, limite_apartados=None)
     columnas = _columnas_prospeccion()
@@ -112,7 +115,7 @@ def para_csv(con: sqlite3.Connection, **filtros) -> tuple[list[str], list[list]]
     columnas = [
         "perfil", "puntuacion", "estado_revision", "dias_restantes", "organo", "objeto",
         "importe_referencia", "fecha_limite_presentacion", "fecha_publicacion", "estado",
-        "procedimiento", "bundesland", "expediente", "cpv", "fuente", "url_detalle", "motivo",
+        "procedimiento", "land", "bundesland", "expediente", "cpv", "fuente", "url_detalle", "motivo",
         "adjudicatario", "notas",
     ]
     filas = []
@@ -129,13 +132,13 @@ _CABECERAS_CSV = {
     "dias_restantes": "Tage bis Fristende", "organo": "Vergabestelle", "objeto": "Gegenstand",
     "importe_referencia": "Auftragswert (€)", "fecha_limite_presentacion": "Angebotsfrist",
     "fecha_publicacion": "Veröffentlicht am", "estado": "Status",
-    "procedimiento": "Verfahrensart", "bundesland": "Bundesland",
+    "procedimiento": "Verfahrensart", "land": "Land", "bundesland": "Bundesland",
     "expediente": "Geschäftszeichen", "cpv": "CPV", "fuente": "Quelle",
     "url_detalle": "Bekanntmachung", "motivo": "Warum dieser Treffer",
     "adjudicatario": "Auftragnehmer", "notas": "Notizen",
 }
 _VALORES_CSV = {"estado_revision": _ETIQUETA_REVISION, "estado": _ETIQUETA_ESTADO,
-                "fuente": FUENTES_BANDEJA}
+                "fuente": FUENTES_BANDEJA, "land": paises.PAISES}
 
 
 def csv_legible(columnas: list[str], filas: list[list]) -> tuple[list[str], list[list]]:
@@ -166,7 +169,7 @@ def _columnas_bandeja_excel():
         Columna("Tage bis Fristende", ENTERO, 10), Columna("Angebotsfrist", FECHA, 12),
         Columna("Veröffentlicht am", FECHA, 12), Columna("Gegenstand", ancho=56),
         Columna("Vergabestelle", ancho=38), Columna("Verwaltungsebene", ancho=22),
-        Columna("Bundesland", ancho=20), Columna("Auftragswert (€)", EUROS, 14),
+        Columna("Land", ancho=13), Columna("Bundesland", ancho=20), Columna("Auftragswert (€)", EUROS, 14),
         Columna("Zuschlagskriterien", ancho=24), Columna("Angebote", ENTERO, 9),
         Columna("Status", ancho=17), Columna("Verfahrensart", ancho=22),
         Columna("Geschäftszeichen", ancho=18), Columna("CPV", ancho=16),
@@ -188,6 +191,7 @@ def _fila_bandeja_excel(it: dict) -> list:
         it.get("objeto"),
         it.get("organo"),
         it.get("nivel_admin"),
+        paises.PAISES.get(it.get("land")),
         it.get("bundesland"),
         round(imp, 2) if imp else None,
         _criterios_texto(it),

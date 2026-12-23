@@ -222,7 +222,14 @@ function columnas(puntos, { formato = fmtEntero, serie = '', serie2 = '',
   const maximo = Math.max(0, ...puntos.map((p) => p.valor || 0),
                           ...puntos.map((p) => p.valor2 ?? 0),
                           ...puntos.map((p) => p.proyeccion ?? 0));
-  const { tope, paso } = escalaBonita(maximo);
+  let { tope, paso } = escalaBonita(maximo);
+  // Lo que se cuenta no tiene decimales: con un paso de 0,5 el eje redondeaba y salía
+  // «0 · 1 · 1», y con uno de 2,5, «0 · 3 · 5 · 8». Con el filtro de país, esas cifras tan
+  // pequeñas son lo normal.
+  if (formato === fmtEntero && paso % 1) {
+    paso = Math.ceil(paso);
+    tope = paso * Math.ceil(maximo / paso);
+  }
   const pct = (v) => (100 * (v || 0) / tope).toFixed(2);
   const sumaValores = mostrarPct
     ? puntos.reduce((s, p) => s + (p.valor || 0), 0)
@@ -878,8 +885,7 @@ function insuficiente(el, minimo, que) {
   const vacio = crear('div', 'bloque-vacio');
   vacio.appendChild(crear('strong', '', `Noch nicht genug ${que}`));
   vacio.appendChild(crear('span', '',
-    `Dafür braucht es mindestens ${minimo}. Historie laden: ` +
-    'python3 radar.py ingest --primera-carga'));
+    `Dafür braucht es mindestens ${minimo}. ${masDatos(ambitoAnalitica)}`));
   el.appendChild(vacio);
   return el;
 }

@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from .. import categorias, enlaces
+from .. import categorias, enlaces, paises
 from ._comun import (_dias_desde, _dias_restantes, _GRUPO, _marcas_protegidos, anotar_partners,
-                     DIAS_NUEVA, ESTADOS_PROTEGIDOS, ORDEN_POR_DEFECTO, ORDENES)
+                     DIAS_ABIERTA_SIN_PLAZO, DIAS_NUEVA, ESTADOS_PROTEGIDOS, ORDEN_POR_DEFECTO, ORDENES)
 from ._bandeja import _condiciones, anotar_llego_cerrada
 
 
@@ -33,6 +33,23 @@ _FUERA_DE_LA_BANDEJA = (
 _DESDE_OTRAS = """FROM licitaciones l
               LEFT JOIN revisiones r ON r.licitacion_id = l.id"""
 
+# Lo que PUEDE seguir abierto, sacado solo de los índices de fechas: un conjunto que contiene
+# todo lo que deja pasar `_PLAZO_SIN_VENCER`, que sigue en el WHERE y es el que decide.
+# Entrando por el estado había que leer 378.000 fichas, una a una y con su `raw`, para
+# quedarse con 15.000: con dos años de historia, un minuto por abrir la pestaña.
+_QUIZA_ABIERTAS = f"""(
+    SELECT id FROM licitaciones WHERE fecha_limite_presentacion >= date('now')
+    UNION
+    SELECT id FROM (SELECT id FROM licitaciones WHERE fecha_limite_presentacion IS NULL
+                    INTERSECT
+                    SELECT id FROM licitaciones
+                     WHERE fecha_publicacion IS NULL
+                        OR fecha_publicacion >= date('now', '-{DIAS_ABIERTA_SIN_PLAZO} day')))"""
+
+_DESDE_OTRAS_VIVAS = f"""FROM {_QUIZA_ABIERTAS} v
+              CROSS JOIN licitaciones l ON l.id = v.id
+              LEFT JOIN revisiones r ON r.licitacion_id = l.id"""
+
 # El tipo de contrato llega como «Dienstleistungen», «Lieferleistungen» o «Bauleistungen»,
 # y alguna fuente los mezcla, así que se filtra por raíces. Un contrato mixto sale en los
 # dos tipos, que es justo lo que hay que ver de él.
@@ -52,6 +69,11 @@ ORDENES_OTRAS["importe"] = "l.importe_referencia DESC, l.id ASC"
 def _condiciones_otras(con, *, categorias_elegidas, tipo, **filtros) -> tuple[list, list]:
     """El WHERE de la pestaña: el de la Bandeja más las temáticas y el tipo."""
     where, params = _condiciones(con, **filtros)
+    if filtros.get("land") and filtros["land"] != paises.ALEMANIA:
+        # No quita ninguna: los vecinos vienen todos de esa fuente. Pero `fuente` tiene índice
+        # y `land` no, y con lo cerrado incluido son 14.000 fichas en vez de toda la base.
+        where.append("l.fuente = ?")
+        params.append(paises.FUENTE_VECINOS)
     if categorias_elegidas:
         trozos = []
         it = [c for c in categorias_elegidas if c != categorias.RESTO]
@@ -87,6 +109,7 @@ def otras(
     busqueda: str | None = None,
     solo_vivas: bool = True,
     bundesland: str | None = None,
+    land: str | None = None,
     tipo: str | None = None,
     importe_min: float | None = None,
     estado_revision: str | None = None,
@@ -108,17 +131,18 @@ def otras(
     """
     categorias_elegidas = [c for c in (categorias_elegidas or [])
                            if c in categorias.POR_CLAVE or c == categorias.RESTO]
-    filtros = dict(estado_revision=estado_revision, solo_vivas=solo_vivas, bundesland=bundesland,
+    filtros = dict(estado_revision=estado_revision, solo_vivas=solo_vivas, bundesland=bundesland, land=land,
                    importe_min=importe_min, busqueda=busqueda)
     where, params = _condiciones_otras(
         con, categorias_elegidas=categorias_elegidas, tipo=tipo, **filtros)
     orden_sql = ORDENES_OTRAS.get(orden, ORDENES_OTRAS[ORDEN_POR_DEFECTO])
+    entrada = _DESDE_OTRAS_VIVAS if solo_vivas else _DESDE_OTRAS
 
     filas = con.execute(
         f"""WITH f AS (
                 SELECT l.id, {_GRUPO} AS g, l.fecha_publicacion, l.importe_referencia,
                        l.fecha_limite_presentacion
-                  {_DESDE_OTRAS}
+                  {entrada}
                  WHERE {" AND ".join(where)}
             )
             SELECT * FROM (
@@ -142,7 +166,7 @@ def otras(
     ).fetchall()
 
     total = con.execute(
-        f"SELECT COUNT(DISTINCT {_GRUPO}) {_DESDE_OTRAS} WHERE {' AND '.join(where)}",
+        f"SELECT COUNT(DISTINCT {_GRUPO}) {entrada} WHERE {' AND '.join(where)}",
         params,
     ).fetchone()[0]
 
@@ -158,7 +182,7 @@ def otras(
             f["categoria"]: f["total"]
             for f in con.execute(
                 f"""SELECT c.categoria, COUNT(DISTINCT {_GRUPO}) AS total
-                      {_DESDE_OTRAS}
+                      {entrada}
                       JOIN categorias c ON c.licitacion_id = l.id
                      WHERE {" AND ".join(where_sin)}
                      GROUP BY c.categoria""",

@@ -397,7 +397,8 @@
                   <option value="presentada">Abgegeben</option>
                   <option value="descartado">Verworfen</option>
                 </select>
-                <select id="bundesland"><option value="">Ganz Deutschland</option></select>
+                <select id="land" aria-label="Land"><option value="">Alle Länder</option></select>
+                <select id="bundesland" aria-label="Bundesland"><option value="">Alle Bundesländer</option></select>
                 <select id="importe_min">
                   <option value="">Beliebiger Wert</option>
                   <option value="25000">Ab 25.000 €</option>
@@ -505,7 +506,8 @@
               <div class="chips-tema" id="otras-temas" role="group" aria-label="Themen"></div>
               <div class="filtros filtros-otras">
                 <input type="search" id="otras-q" placeholder="In Gegenstand, Vergabestelle, Geschäftszeichen suchen …" autocomplete="off">
-                <select id="otras-bundesland"><option value="">Ganz Deutschland</option></select>
+                <select id="otras-land" class="selector-land" aria-label="Land"></select>
+                <select id="otras-bundesland" aria-label="Bundesland"><option value="">Alle Bundesländer</option></select>
                 <select id="otras-tipo">
                   <option value="">Alle Auftragsarten</option>
                   <option value="servicios">Dienstleistungen</option>
@@ -584,6 +586,7 @@
               <div class="filtros">
                 <input type="search" id="vencimientos-q" placeholder="In Gegenstand, Vergabestelle, Bestandsanbieter, Geschäftszeichen suchen …" autocomplete="off">
                 <select id="vencimientos-perfil" class="selector-ambito" aria-label="Suchprofil"></select>
+                <select id="vencimientos-land" class="selector-ambito selector-land" aria-label="Land"></select>
                 <select id="vencimientos-orden" class="selector-ambito" aria-label="Sortierung">
                   <option value="encaje">Beste Passung zuerst</option>
                   <option value="fecha">Frühestes Ende zuerst</option>
@@ -626,6 +629,7 @@
               <div class="filtros">
                 <input type="search" id="adjudicatarios-q" placeholder="Unternehmen suchen …" autocomplete="off">
                 <select id="adjudicatarios-ambito" class="selector-ambito" aria-label="Bereich"></select>
+                <select id="adjudicatarios-land" class="selector-ambito selector-land" aria-label="Land"></select>
               </div>
               <p id="adjudicatarios-contador" class="contador"></p>
               <div id="lista-adjudicatarios" class="lista"></div>
@@ -643,6 +647,7 @@
               <div class="filtros">
                 <input type="search" id="organismos-q" placeholder="Vergabestelle suchen …" autocomplete="off">
                 <select id="organismos-ambito" class="selector-ambito" aria-label="Bereich"></select>
+                <select id="organismos-land" class="selector-ambito selector-land" aria-label="Land"></select>
               </div>
               <p id="organismos-contador" class="contador"></p>
               <div id="lista-organismos" class="lista"></div>
@@ -659,6 +664,7 @@
                   <button id="organismo-favorito" class="boton-sec boton-favorito" aria-pressed="false" hidden>☆ Zu Favoriten</button>
                   <button id="organismo-pdf" class="boton-sec">PDF exportieren</button>
                   <select id="organismo-ambito" class="selector-ambito" aria-label="Bereich"></select>
+                  <select id="organismo-land" class="selector-ambito selector-land" aria-label="Land"></select>
                 </div>
               </div>
               <div id="ficha-organismo" class="analitica"></div>
@@ -672,6 +678,7 @@
                   <button id="competidor-partner" class="boton-sec boton-partner" aria-pressed="false" hidden>Als Partner markieren</button>
                   <button id="competidor-pdf" class="boton-sec">PDF exportieren</button>
                   <select id="competidor-ambito" class="selector-ambito" aria-label="Bereich"></select>
+                  <select id="competidor-land" class="selector-ambito selector-land" aria-label="Land"></select>
                 </div>
               </div>
               <div id="ficha-competidor" class="analitica"></div>
@@ -699,6 +706,7 @@
                 <div class="analitica-filtros">
                   <div class="ventanas" id="analitica-rango"></div>
                   <select id="analitica-perfil" class="selector-ambito" aria-label="Bereich"></select>
+                  <select id="analitica-land" class="selector-ambito selector-land" aria-label="Land"></select>
                 </div>
               </div>
               <p class="total-ventana" id="analitica-resumen"></p>
@@ -731,7 +739,9 @@
                      data-icono="ico-ajustes" data-tono="gris">
               <p class="intro">
                 Das sind die Wörter, die deine Suche definieren. Beim Speichern wird alles
-                bereits Heruntergeladene neu bewertet, ohne erneut zu laden.
+                bereits Heruntergeladene neu bewertet, ohne erneut zu laden. In Österreich, der
+                Schweiz und den Niederlanden zählen die niederländischen, französischen und
+                italienischen Entsprechungen dieser Wörter automatisch mit.
               </p>
               <!-- Hay una lista nueva de términos del equipo y no se ha aplicado sola porque
                    estos términos los has cambiado tú: aquí se decide. Lo pinta

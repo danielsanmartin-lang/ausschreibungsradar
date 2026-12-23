@@ -36,12 +36,13 @@ import json
 import logging
 import re
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import progreso, rutas
+from . import idiomas, progreso, rutas
 from .db import ahora, escribir_preferencia, leer_preferencia
 from .model import componer_texto_reglas, normalizar
+from .paises import FUENTE_VECINOS, es_vecino
 
 log = logging.getLogger(__name__)
 
@@ -239,6 +240,19 @@ class Perfil:
         )
         return self
 
+    def para_vecinos(self, land: str | None = None) -> "Perfil":
+        """El mismo perfil con sus términos también en neerlandés, francés e italiano
+        (ver `radar/idiomas.py`). Se prepara una vez por país y se guarda."""
+        if not hasattr(self, "_vecinos"):
+            self._vecinos = {}
+        if land not in self._vecinos:
+            self._vecinos[land] = replace(self, **{
+                campo: idiomas.ampliar(getattr(self, campo), land)
+                for campo in ("terminos_fuertes", "terminos_debiles", "contexto_requerido",
+                              "excluir")
+            }).preparar()
+        return self._vecinos[land]
+
 
 # Cómo empieza cada parte del motivo. Van en constantes porque `encaje_de` y `reevaluar`
 # vuelven a leer el motivo guardado: cambiar el texto en un sitio y no en el otro no da
@@ -258,7 +272,7 @@ class Resultado:
 
 def evaluar(perfil: Perfil, texto: str, cpvs: list[str], importe: float | None,
             bundesland: str | None, fuente: str | None = None,
-            ya_normalizado: bool = False) -> Resultado:
+            ya_normalizado: bool = False, land: str | None = None) -> Resultado:
     """Aplica un perfil a una licitación.
 
     `ya_normalizado` evita repetir la normalización del texto una vez por perfil.
@@ -266,7 +280,12 @@ def evaluar(perfil: Perfil, texto: str, cpvs: list[str], importe: float | None,
     eso convertía una evaluación de 8,7 segundos sobre 127.000 registros en algo
     instantáneo.
     """
-    if not hasattr(perfil, "_fuertes"):
+    if es_vecino(fuente):
+        # Quien ha acotado el perfil a unos Bundesländer no pide otros países.
+        if perfil.bundesland:
+            return Resultado(False, 0.0, "außerhalb des Gebiets (nicht Deutschland)")
+        perfil = perfil.para_vecinos(land)
+    elif not hasattr(perfil, "_fuertes"):
         perfil.preparar()
 
     if perfil.fuentes and not any((fuente or "").startswith(f) for f in perfil.fuentes):
@@ -614,7 +633,8 @@ def previsualizar(con, perfiles: list[Perfil]) -> dict:
         cpvs = (fila["cpv"] or "").split()
         for perfil in perfiles:
             if evaluar(perfil, fila["texto"], cpvs, fila["importe_referencia"],
-                       fila["bundesland"], fila["fuente"], ya_normalizado=True).casa:
+                       fila["bundesland"], fila["fuente"], ya_normalizado=True,
+                       land=fila["land"]).casa:
                 nuevas.add(fila["id"])
                 break
 
@@ -707,8 +727,12 @@ LOTE = 5_000
 # Lo que se evalúa. Lo comparten `reevaluar` y `previsualizar`, y tiene que seguir así:
 # si cada una leyera su texto, «Ver qué cambiaría» prometería una bandeja distinta de
 # la que deja el botón de guardar.
-_SELECT_EVAL = """SELECT id, COALESCE(texto_reglas_norm, '') AS texto, cpv,
-                         importe_referencia, bundesland, fuente FROM licitaciones"""
+# `land` solo de los vecinos: es la última columna de la fila, y leerla en todas obligaría a
+# recorrer entero cada registro alemán para nada.
+_SELECT_EVAL = f"""SELECT id, COALESCE(texto_reglas_norm, '') AS texto, cpv,
+                          importe_referencia, bundesland, fuente,
+                          CASE WHEN fuente = '{FUENTE_VECINOS}' THEN land END AS land
+                     FROM licitaciones"""
 
 # Escrito con `IS NOT` y no con `IS NULL OR !=` porque es el WHERE del índice parcial
 # `idx_lic_pendientes` (db.py) y SQLite solo usa un índice parcial cuando la condición
@@ -752,6 +776,10 @@ def huella_perfiles(perfiles: list[Perfil]) -> str:
         for perfil in perfiles
     ]
     crudo = json.dumps(retrato, ensure_ascii=False, sort_keys=True) + f"|{VERSION_MATCHING}"
+    # La primera tabla de idiomas no cuenta: solo afecta a fichas que no existían antes, y
+    # contarla obligaría a todo el mundo a reevaluar medio millón sin que cambie ninguna.
+    if idiomas.VERSION_IDIOMAS != "1":
+        crudo += f"|idiomas-{idiomas.VERSION_IDIOMAS}"
     return hashlib.sha256(crudo.encode("utf-8")).hexdigest()[:32]
 
 
@@ -825,7 +853,8 @@ def _a_numero(valor) -> float | None:
 
 
 def lotes_que_casan(perfil: Perfil, objeto: str | None, lotes: list[dict], cpvs: list[str],
-                    bundesland: str | None, fuente: str | None) -> list[tuple[dict, Resultado]]:
+                    bundesland: str | None, fuente: str | None,
+                    land: str | None = None) -> list[tuple[dict, Resultado]]:
     """Los lotes que casan con el perfil, cada uno con el título de la licitación delante.
 
     Con el título porque es lo que da el contexto: «Los 3: Schulung» de un
@@ -839,7 +868,7 @@ def lotes_que_casan(perfil: Perfil, objeto: str | None, lotes: list[dict], cpvs:
             continue
         res = evaluar(perfil, normalizar(componer_texto_reglas(objeto, texto, None)),
                       lote.get("cpv") or cpvs, _a_numero(lote.get("importe")), bundesland, fuente,
-                      ya_normalizado=True)
+                      ya_normalizado=True, land=land)
         if res.casa:
             salida.append((lote, res))
     return salida
@@ -868,7 +897,7 @@ def _lotes_que_encajan(con: sqlite3.Connection, candidatos: dict[int, list],
     for i in range(0, len(ids), 500):
         trozo = ids[i:i + 500]
         filas = con.execute(
-            f"""SELECT id, objeto, raw, cpv, bundesland, fuente FROM licitaciones
+            f"""SELECT id, objeto, raw, cpv, bundesland, fuente, land FROM licitaciones
                  WHERE id IN ({", ".join("?" * len(trozo))})
                    AND json_array_length(raw, '$.lotes') > 1""", trozo).fetchall()
         for fila in filas:
@@ -879,7 +908,7 @@ def _lotes_que_encajan(con: sqlite3.Connection, candidatos: dict[int, list],
             cpvs = (fila["cpv"] or "").split()
             for perfil, casa_entera in candidatos[fila["id"]]:
                 casan = lotes_que_casan(perfil, fila["objeto"], lotes, cpvs, fila["bundesland"],
-                                        fila["fuente"])
+                                        fila["fuente"], fila["land"])
                 if not casan or len(casan) >= len(lotes):
                     continue
                 resumen = [{"lote": l.get("lote"), "nombre": l.get("nombre"),
@@ -1003,13 +1032,14 @@ def reevaluar(con: sqlite3.Connection, perfiles: list[Perfil], *,
                 res = evaluar(
                     perfil, fila["texto"], cpvs,
                     fila["importe_referencia"], fila["bundesland"], fila["fuente"],
-                    ya_normalizado=True,
+                    ya_normalizado=True, land=fila["land"],
                 )
                 par = (fila["id"], perfil.nombre)
                 # Los lotes van todos en la fila de su anuncio. Lo excluido entra también: la exclusión puede venir de otro
                 # lote.
                 if ((res.casa or res.motivo.startswith(MOTIVO_EXCLUIDO))
-                        and (fila["fuente"] or "").startswith("oeffentlichevergabe")):
+                        and (fila["fuente"] or "").startswith(
+                            ("oeffentlichevergabe", FUENTE_VECINOS))):
                     por_lotes.setdefault(fila["id"], []).append((perfil, res.casa))
                 if res.casa:
                     altas.append((*par, res.puntuacion, res.motivo, momento))

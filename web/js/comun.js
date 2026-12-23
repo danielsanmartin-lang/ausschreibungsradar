@@ -67,7 +67,38 @@ const ETIQUETA_FUENTE = {
   oeffentlichevergabe: 'Bekanntmachungsservice',
   'oeffentlichevergabe:markterkundung': 'Markterkundung',
   ted: 'TED',
+  'ted:nachbarn': 'TED',
 };
+
+// --- Países ----------------------------------------------------------------
+//
+// Los mismos que `radar/paises.py` (lo comprueba un test). «Land» es el país y
+// «Bundesland» lo de dentro de Alemania: por eso los desplegables dicen «Alle Länder» y
+// «Alle Bundesländer».
+const PAISES = { DE: 'Deutschland', AT: 'Österreich', CH: 'Schweiz', NL: 'Niederlande' };
+const nombrePais = (clave) => PAISES[clave] || clave || '';
+// La bandera son las dos letras del código en «indicadores regionales».
+const bandera = (clave) => (/^[A-Z]{2}$/.test(clave || '')
+  ? String.fromCodePoint(...[...clave].map((l) => 0x1F1E6 + l.charCodeAt(0) - 65)) : '');
+const paisConBandera = (clave) => `${bandera(clave)} ${nombrePais(clave)}`.trim();
+
+// Todos los desplegables de país menos el de la Bandeja, que lleva sus cifras y lo llena
+// `cargarResumen`.
+function llenarPaises() {
+  for (const sel of document.querySelectorAll('select.selector-land')) {
+    sel.add(new Option('Alle Länder', ''));
+    for (const clave of Object.keys(PAISES)) sel.add(new Option(paisConBandera(clave), clave));
+  }
+}
+
+// Con un país que no es Alemania no hay Bundesland que elegir: se vacía y se apaga, que si
+// no la combinación daría una lista vacía sin decir por qué.
+function ajustarBundesland(idLand, idBundesland) {
+  const land = $(idLand).value;
+  const fuera = Boolean(land) && land !== 'DE';
+  if (fuera) $(idBundesland).value = '';
+  $(idBundesland).disabled = fuera;
+}
 
 // --- Aviso de carga --------------------------------------------------------
 
@@ -198,6 +229,7 @@ function filtros() {
     q: $('q').value.trim(),
     perfil: $('perfil').value,
     estado: $('estado').value,
+    land: $('land').value,
     bundesland: $('bundesland').value,
     importe_min: $('importe_min').value,
     orden: $('orden').value,
