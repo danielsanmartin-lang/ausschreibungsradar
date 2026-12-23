@@ -292,7 +292,9 @@ function pintarRenovaciones(d, mercado) {
   if (!mercado) {
     const enlace = crear('button', 'boton-sec', 'Zur Liste unter „Vertragsenden“');
     enlace.addEventListener('click', () => {
-      perfilVencimiento = ambitoAnalitica.startsWith('perfil:') ? ambitoAnalitica.slice(7) : '';
+      perfilVencimiento = perfilDe(ambitoAnalitica);
+      paisVencimiento = paisDe(ambitoAnalitica);
+      $('vencimientos-land').value = paisVencimiento;
       if ($('vencimientos-perfil')) $('vencimientos-perfil').value = perfilVencimiento;
       mostrarVista('vencimientos');
     });
@@ -333,6 +335,57 @@ function pintarCpv(d) {
   nota(m, 'Ein Vorgang hat oft mehrere CPV-Codes. Die Zahlen ergeben zusammen also nicht die ' +
           `Gesamtzahl und lassen sich nicht in Prozent umrechnen. ${d.sin_cpv} ` +
           `${d.sin_cpv === 1 ? 'Vorgang nennt' : 'Vorgänge nennen'} keinen Code.`);
+  return el;
+}
+
+// Los países, uno al lado de otro. Una tabla y no barras: Alemania tiene diez veces más
+// expedientes que los otros tres, y en una barra solo se vería eso. Pulsar un país filtra
+// la pestaña entera por él, como los perfiles en «Deine Suchprofile im Vergleich».
+function pintarPaises(d) {
+  if (d.paises.filter((p) => p.expedientes).length < 2) return null;
+  const el = bloqueAnalitica('Die Länder im Vergleich',
+    'Wo wird am meisten ausgeschrieben, und wie groß sind die Aufträge?', 'paises');
+  const tabla = crear('table', 'tabla-escueta tabla-comparada tabla-perfiles');
+  const cabecera = crear('tr');
+  for (const [texto, num] of [['Land', false], ['Vorgänge', true], ['Laufend', true],
+    ['Vergeben', true], ['Zuschlagswert', true], ['Wert (Med.)', true]]) {
+    cabecera.appendChild(crear('th', num ? 'num' : '', texto));
+  }
+  const thead = crear('thead');
+  thead.appendChild(cabecera);
+  tabla.appendChild(thead);
+  const tbody = crear('tbody');
+  for (const p of d.paises) {
+    const tr = crear('tr');
+    tr.appendChild(crear('td', '', paisConBandera(p.land)));
+    for (const texto of [fmtEntero(p.expedientes), fmtEntero(p.abiertas), fmtEntero(p.adjudicados),
+                         p.importe ? fmtImporteCorto(p.importe) : '—',
+                         p.mediana !== null ? fmtImporteCorto(p.mediana) : '—']) {
+      tr.appendChild(crear('td', 'num', texto));
+    }
+    hacerPulsable(tr, () => {
+      ambitoAnalitica = conPais(p.land, ambitoAnalitica);
+      mostrarAmbito('analitica', ambitoAnalitica);
+      cargarAnalitica();
+    });
+    tr.title = `Auswertung nach ${nombrePais(p.land)} filtern`;
+    tbody.appendChild(tr);
+  }
+  tabla.appendChild(tbody);
+  el.appendChild(tabla);
+  nota(el, 'Klick auf ein Land, um die ganze Auswertung danach zu filtern.');
+  const m = metodo(el);
+  nota(m, 'Aus Österreich, der Schweiz und den Niederlanden kommen nur EU-weite Ausschreibungen ' +
+          '(TED), aus Deutschland auch kleinere. Vergleiche deshalb die Zahl der Vorgänge ' +
+          'und die Mediane nur mit Vorsicht.');
+  const fuera = d.paises.filter((p) => p.excluidos);
+  if (fuera.length) {
+    nota(m, `Nicht im Zuschlagswert enthalten sind Aufträge über ${fmtImporteCorto(d.importe_maximo)}: ` +
+      fuera.map((p) => `${nombrePais(p.land)} ${fmtEntero(p.excluidos)} ` +
+        `(${fmtImporteCorto(p.importe_excluido)})`).join(', ') + '.');
+  }
+  nota(m, '„Laufend“ zählt, was heute offen ist, unabhängig vom gewählten Zeitraum. ' +
+          'Franken sind in Euro umgerechnet.');
   return el;
 }
 
@@ -749,7 +802,7 @@ function pintarAdjudicatarios(d) {
   boton.addEventListener('click', () => {
     // El mismo ámbito en la pestaña, para que la lista empiece por estas empresas.
     ambitoAdjudicatarios = ambitoAnalitica;
-    $('adjudicatarios-ambito').value = ambitoAnalitica;
+    mostrarAmbito('adjudicatarios', ambitoAnalitica);
     mostrarVista('adjudicatarios');
   });
   el.appendChild(boton);
@@ -791,10 +844,11 @@ function irDesdeCartera(etiqueta, params, { vivas = false, orden = null, estado 
   ponerConPlazo(false);
   $('q').value = '';
   $('estado').value = estado;
+  $('land').value = paisDe(ambitoAnalitica);
   $('bundesland').value = '';
   $('importe_min').value = '';
   ponerMasFiltros();
-  const perfil = ambitoAnalitica.startsWith('perfil:') ? ambitoAnalitica.slice(7) : '';
+  const perfil = perfilDe(ambitoAnalitica);
   $('perfil').value = [...$('perfil').options].some((o) => o.value === perfil) ? perfil : '';
   $('vivas').checked = vivas;
   if (orden) $('orden').value = orden;
@@ -997,8 +1051,8 @@ function pintarComparativaPerfiles(d) {
     hacerPulsable(tr, () => {
       const valor = `perfil:${p.perfil}`;
       if ([...$('analitica-perfil').options].some((o) => o.value === valor)) {
-        ambitoAnalitica = valor;
-        $('analitica-perfil').value = valor;
+        ambitoAnalitica = conPais(paisDe(ambitoAnalitica), valor);
+        mostrarAmbito('analitica', ambitoAnalitica);
         cargarAnalitica();
       }
     });
@@ -1290,22 +1344,22 @@ async function cargarAnalitica() {
     cont.innerHTML = g.mercado
       ? `<p class="vacio">Nichts zu diesem Thema in diesem Zeitraum. Nach einem Update
          werden die Themen beim nächsten Abruf berechnet.</p>`
-      : `<p class="vacio">Keine Treffer in diesem Zeitraum.
-         Historie laden: <code>python3 radar.py ingest --primera-carga</code></p>`;
+      : `<p class="vacio">Keine Treffer in diesem Zeitraum. ${masDatos(ambitoAnalitica)}</p>`;
     return;
   }
 
   $('analitica-resumen').innerHTML =
     `<strong>${g.expedientes.toLocaleString(LOC)}</strong> ${g.expedientes === 1 ? 'Vorgang' : 'Vorgänge'} ` +
     `(<span id="an-anuncios"></span> ${g.anuncios === 1 ? 'Bekanntmachung' : 'Bekanntmachungen'}) ` +
-    `seit <span id="an-desde"></span>` +
+    `seit <span id="an-desde"></span><span id="an-pais"></span>` +
     `<span id="an-perfil"></span>.<span id="an-antes"></span>`;
   $('an-anuncios').textContent = g.anuncios.toLocaleString(LOC);
   $('an-desde').textContent = g.desde ? nombreMes(g.desde) : 'dem Anfang';
   // Los perfiles no suman: un 9,5 % de los expedientes casa con dos o más, así que si
   // alguien suma los filtros le sale más que el total.
+  $('an-pais').textContent = g.land ? ` · nur ${nombrePais(g.land)}` : '';
   $('an-perfil').textContent = g.mercado
-    ? ` · Thema „${g.ambito}“: der ganze Markt, auch außerhalb deiner Suchprofile`
+    ? ` · Thema „${nombreTema(g.categoria)}“: der ganze Markt, auch außerhalb deiner Suchprofile`
     : g.perfil
       ? ` · Suchprofil „${g.perfil}“ (manche zählen auch in anderen)`
       : '';
@@ -1332,23 +1386,25 @@ async function cargarAnalitica() {
     },
     {
       id: 'cap-territorio',
-      titulo: 'Regionen',
+      titulo: 'Länder und Regionen',
       bloques: [
-        pintarTerritorio(d.comunidades.adjudicadas, {
-          titulo: 'Wo Zuschläge erteilt wurden',
+        d.paises ? aTodoAncho(pintarPaises(d.paises)) : null,
+        // Los Bundesländer, solo con Alemania elegida o sin elegir país.
+        d.comunidades ? pintarTerritorio(d.comunidades.adjudicadas, {
+          titulo: 'Wo in Deutschland Zuschläge erteilt wurden',
           pregunta: 'Wo ist das bereits vergebene Geld gelandet, und wie viele Vorgänge waren es?',
           ancla: 'comunidades-adjudicadas',
           bloque: 'comunidades-adjudicadas',
           claveEstado: 'adjudicadas',
-        }),
-        pintarTerritorio(d.comunidades.activas, {
-          titulo: 'Wo noch Geld im Spiel ist',
+        }) : null,
+        d.comunidades ? pintarTerritorio(d.comunidades.activas, {
+          titulo: 'Wo in Deutschland noch Geld im Spiel ist',
           pregunta: 'Wo laufen Verfahren, deren Frist noch offen ist?',
           ancla: 'comunidades-activas',
           bloque: 'comunidades-activas',
           claveEstado: 'activas',
           alcance: 'Stand heute',
-        }),
+        }) : null,
       ],
     },
     {

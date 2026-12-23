@@ -125,7 +125,7 @@ def sugerir(con: sqlite3.Connection, perfiles: list[Perfil]) -> list[dict]:
     fichas = con.execute(
         """SELECT l.id, COALESCE(l.clave_grupo, 'id:' || l.id) AS g,
                   COALESCE(l.texto_reglas_norm, '') AS texto, l.cpv, l.importe_referencia,
-                  l.bundesland, l.fuente
+                  l.bundesland, l.fuente, l.land
              FROM licitaciones l
             WHERE l.id IN (SELECT licitacion_id FROM categorias WHERE categoria <> ?)
                OR l.id IN (SELECT licitacion_id FROM matches)""", (RESTO,)).fetchall()
@@ -170,7 +170,7 @@ def _entrarian(perfil: Perfil, terminos: list[str], fichas, *, ambiguos: bool = 
     entran: dict[str, list[int]] = defaultdict(list)
     for f in fichas:
         if evaluar(probado, f["texto"], (f["cpv"] or "").split(), f["importe_referencia"],
-                   f["bundesland"], f["fuente"], ya_normalizado=True).casa:
+                   f["bundesland"], f["fuente"], ya_normalizado=True, land=f["land"]).casa:
             entran[f["g"]].append(f["id"])
     return entran
 

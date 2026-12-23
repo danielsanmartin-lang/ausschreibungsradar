@@ -95,6 +95,7 @@ def _filtros_bandeja(params: dict) -> dict:
         estado_revision=params.get("estado") or None,
         solo_vivas=params.get("vivas", "1") == "1",
         bundesland=params.get("bundesland") or None,
+        land=params.get("land") or None,
         fuente=params.get("fuente") or None,
         importe_min=float(params["importe_min"]) if params.get("importe_min") else None,
         cierran_en_dias=(
@@ -406,6 +407,7 @@ class Manejador(BaseHTTPRequestHandler):
                     busqueda=params.get("q") or None,
                     solo_vivas=params.get("vivas", "1") == "1",
                     bundesland=params.get("bundesland") or None,
+                    land=params.get("land") or None,
                     tipo=params.get("tipo") or None,
                     importe_min=float(params["importe_min"]) if params.get("importe_min") else None,
                     estado_revision=params.get("estado") or None,
@@ -442,6 +444,7 @@ class Manejador(BaseHTTPRequestHandler):
             try:
                 self._json(consultas.vencimientos(
                     self.con, meses=meses, perfil=params.get("perfil") or None,
+                    land=params.get("land") or None,
                     ver_descartados=params.get("descartados") == "1",
                     q=params.get("q") or None, solo_partners=params.get("partners") == "1",
                     orden=params.get("orden") or "fecha"))
@@ -454,7 +457,8 @@ class Manejador(BaseHTTPRequestHandler):
             except ValueError:
                 return self._error("Ungültiges Limit.")
             try:
-                ambito = consultas.Ambito.de(params.get("perfil"), params.get("categoria"))
+                ambito = consultas.Ambito.de(params.get("perfil"), params.get("categoria"),
+                                             params.get("land"))
             except ValueError as exc:
                 return self._error(str(exc))
             datos = consultas.adjudicatarios(self.con, ambito=ambito, limite=limite,
@@ -489,14 +493,16 @@ class Manejador(BaseHTTPRequestHandler):
             if not empresa:
                 return self._error("Das Unternehmen fehlt.")
             try:
-                ambito = consultas.Ambito.de(params.get("perfil"), params.get("categoria"))
+                ambito = consultas.Ambito.de(params.get("perfil"), params.get("categoria"),
+                                             params.get("land"))
             except ValueError as exc:
                 return self._error(str(exc))
             self._json({"items": consultas.contratos_de(self.con, empresa, ambito=ambito)})
 
         elif partes.path in ("/api/organismos", "/api/organismo", "/api/competidor"):
             try:
-                ambito = consultas.Ambito.de(params.get("perfil"), params.get("categoria"))
+                ambito = consultas.Ambito.de(params.get("perfil"), params.get("categoria"),
+                                             params.get("land"))
             except ValueError as exc:
                 return self._error(str(exc))
             if partes.path == "/api/organismos":
@@ -553,6 +559,7 @@ class Manejador(BaseHTTPRequestHandler):
                     self.con,
                     perfil=params.get("perfil") or None,
                     categoria=params.get("categoria") or None,
+                    land=params.get("land") or None,
                     desde=params.get("desde") or None,
                     hasta=params.get("hasta") or None,
                 ))
@@ -575,6 +582,7 @@ class Manejador(BaseHTTPRequestHandler):
                     nombre=params.get("nombre") or None,
                     perfil=params.get("perfil") or None,
                     categoria=params.get("categoria") or None,
+                    land=params.get("land") or None,
                     desde=params.get("desde") or None,
                     hasta=params.get("hasta") or None,
                     limite=int(params.get("limite", desglose.LIMITE)),
@@ -738,6 +746,8 @@ class Manejador(BaseHTTPRequestHandler):
             d["lotes_encajan"] = consultas._lotes_encajan(d.get("lotes_encajan"))
             d["lotes_detalle"] = _construir_lotes_detalle(raw_dict, d["lotes_encajan"])
             d["criterios"] = raw_dict.get("criterios") or []
+            # Lo que se publicó en otra moneda (Suiza): los importes de la ficha van en euros.
+            d["importe_original"] = raw_dict.get("importe_original")
 
             # Si falta algún dato enriquecido en este anuncio (p. ej. un anuncio de TED o
             # una adjudicación sin los criterios/contacto/lotes del pliego), lo heredamos
@@ -838,7 +848,8 @@ class Manejador(BaseHTTPRequestHandler):
 
         elif partes.path == "/api/organismos.xlsx":
             try:
-                ambito = consultas.Ambito.de(params.get("perfil"), params.get("categoria"))
+                ambito = consultas.Ambito.de(params.get("perfil"), params.get("categoria"),
+                                             params.get("land"))
             except ValueError as exc:
                 return self._error(str(exc))
             cuerpo = consultas.organismos_excel(self.con, ambito=ambito, q=params.get("q") or None)
@@ -848,7 +859,8 @@ class Manejador(BaseHTTPRequestHandler):
 
         elif partes.path == "/api/adjudicatarios.xlsx":
             try:
-                ambito = consultas.Ambito.de(params.get("perfil"), params.get("categoria"))
+                ambito = consultas.Ambito.de(params.get("perfil"), params.get("categoria"),
+                                             params.get("land"))
             except ValueError as exc:
                 return self._error(str(exc))
             cuerpo = consultas.adjudicatarios_excel(self.con, ambito=ambito, q=params.get("q") or None)
@@ -864,6 +876,7 @@ class Manejador(BaseHTTPRequestHandler):
             try:
                 cuerpo = consultas.prospeccion_excel(
                     self.con, meses=meses, perfil=params.get("perfil") or None,
+                    land=params.get("land") or None,
                     ver_descartados=params.get("descartados") == "1",
                     q=params.get("q") or None, solo_partners=params.get("partners") == "1",
                     orden=params.get("orden") or "fecha")

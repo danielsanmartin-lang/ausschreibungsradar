@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS licitaciones (
     nuts                      TEXT,
     lugar                     TEXT,
     bundesland                TEXT,
+    land                      TEXT NOT NULL DEFAULT 'DE',
     url_detalle               TEXT,
     urls_pliegos              TEXT,
     lote_num                  TEXT,
@@ -456,6 +457,9 @@ COLUMNAS_NUEVAS = {
         ("organo_padre", "TEXT"),
         ("leitweg_id", "TEXT"),
         ("documentos", "TEXT"),
+        # El país. Con valor por defecto y no a NULL: todo lo guardado hasta ahora es de
+        # Alemania, y así SQLite lo da por puesto sin reescribir medio millón de filas.
+        ("land", "TEXT NOT NULL DEFAULT 'DE'"),
     ],
     "avisos_cambios": [
         ("estado", "TEXT"),
@@ -1405,7 +1409,7 @@ CAMPOS = (
     "fuente", "id_externo", "expediente", "organo", "nif_organo", "objeto",
     "descripcion", "cpv", "importe_sin_iva", "valor_estimado", "importe_referencia",
     "procedimiento", "tipo_contrato", "estado", "estado_origen", "fecha_publicacion",
-    "fecha_limite_presentacion", "fecha_actualizacion", "nuts", "lugar", "bundesland",
+    "fecha_limite_presentacion", "fecha_actualizacion", "nuts", "lugar", "bundesland", "land",
     "url_detalle", "urls_pliegos", "lote_num", "lote_desc", "adjudicatario",
     "importe_adjudicacion", "fecha_adjudicacion", "duracion_meses",
     "fecha_inicio_ejecucion", "fecha_fin_prevista", "id_procedimiento", "clave_grupo",

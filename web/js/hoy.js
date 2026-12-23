@@ -199,6 +199,8 @@ function filaLlamar(it, { fecha, cerca, pil, partes = [], conDescartar = true })
   const fila = filaContrato({
     id: it.id, objeto: it.objeto, fecha, cerca, pildora: pil,
     partes: [it.organo && enlaceFicha(it.organo, 'organismo', it.organo),
+      // Al llamar, el país importa; que sea Alemania se da por hecho.
+      it.land && it.land !== 'DE' && paisConBandera(it.land),
       it.adjudicatario && (() => {
         const s = crear('span', '', 'aktuell: ');
         s.appendChild(empresasBreves(it.adjudicatario));

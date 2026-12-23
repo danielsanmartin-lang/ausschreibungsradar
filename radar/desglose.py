@@ -498,6 +498,7 @@ def _calcular(con, origen, bloque, ambito, desde, hasta, nombre, clave) -> dict:
 
 def desglose(con: sqlite3.Connection, *, origen: str, bloque: str, clave: str | None,
              perfil: str | None = None, categoria: str | None = None,
+             land: str | None = None,
              desde: str | None = None, hasta: str | None = None, nombre: str | None = None,
              limite: int = LIMITE, offset: int = 0) -> dict:
     """Los expedientes de un elemento de un gráfico, en páginas de `limite`.
@@ -509,7 +510,7 @@ def desglose(con: sqlite3.Connection, *, origen: str, bloque: str, clave: str | 
 
     Lanza ValueError si el gráfico o el elemento no existen.
     """
-    ambito = Ambito.de(perfil, categoria)
+    ambito = Ambito.de(perfil, categoria, land)
     limite = max(1, min(int(limite), LIMITE_MAXIMO))
     offset = max(0, int(offset))
     memo = (c._firma_de_la_base(con), origen, bloque, clave, nombre, ambito, desde, hasta,
@@ -568,7 +569,7 @@ def _prospectos(con, ambito: Ambito) -> dict:
 
     La prospección elige otro anuncio por expediente (el de la fecha de fin más fiable),
     así que se cruza por expediente y se indexa por el anuncio que el desglose enseña."""
-    expedientes = c._expedientes_prospeccion(con, ambito.perfil)
+    expedientes = c._expedientes_prospeccion(con, ambito.perfil, ambito.land)
     c._marcar_renovaciones(expedientes)
     indice = _indice_expedientes(con, ambito)
     hoy = date.today()

@@ -63,14 +63,51 @@ function llenarAmbitos() {
   }
 }
 
+// El país va dentro del mismo valor y delante, «land:AT|perfil:X»: el ámbito pasa de la
+// Analítica a las fichas, a los desgloses y a sus enlaces, y como dato aparte bastaría con
+// olvidarlo en un salto para que la lista no cuadrase con el número pulsado.
+const _PAIS_AMBITO = /^land:([A-Z]{2})\|/;
+const paisDe = (valor) => (_PAIS_AMBITO.exec(valor || '') || [])[1] || '';
+const sinPais = (valor) => (valor || '').replace(_PAIS_AMBITO, '');
+const conPais = (land, valor) => (land ? `land:${land}|${sinPais(valor)}` : sinPais(valor));
+
 // «perfil:X» → perfil=X, «categoria:Y» → categoria=Y, «» → nada (todos los perfiles).
 function ponerAmbito(params, valor) {
-  const i = (valor || '').indexOf(':');
-  if (i > 0) params.set(valor.slice(0, i), valor.slice(i + 1));
+  if (paisDe(valor)) params.set('land', paisDe(valor));
+  const resto = sinPais(valor);
+  const i = resto.indexOf(':');
+  if (i > 0) params.set(resto.slice(0, i), resto.slice(i + 1));
   return params;
 }
 
-const esMercado = (valor) => (valor || '').startsWith('categoria:');
+const esMercado = (valor) => sinPais(valor).startsWith('categoria:');
+const perfilDe = (valor) => (sinPais(valor).startsWith('perfil:') ? sinPais(valor).slice(7) : '');
+
+// Qué hacer cuando no hay casos. Con un país elegido la historia ya está cargada y pedirla
+// otra vez no trae nada: lo que falta son expedientes de ESE país en ese ámbito.
+function masDatos(valor) {
+  if (!paisDe(valor)) return 'Historie laden: python3 radar.py ingest --primera-carga';
+  return esMercado(valor)
+    ? 'Mehr Daten gibt es mit „Alle Länder“.'
+    : 'Mehr Daten gibt es mit „Alle Länder“ oder mit einem Thema statt der Suchprofile.';
+}
+
+// Los dos desplegables de cada vista con ámbito: el de perfiles y temáticas, y el del país.
+const selectoresAmbito = (vista) =>
+  [$(vista === 'analitica' ? 'analitica-perfil' : `${vista}-ambito`), $(`${vista}-land`)];
+
+function mostrarAmbito(vista, valor) {
+  const [ambito, land] = selectoresAmbito(vista);
+  ambito.value = sinPais(valor);
+  land.value = paisDe(valor);
+}
+
+function alCambiarAmbito(vista, hacer) {
+  const [ambito, land] = selectoresAmbito(vista);
+  for (const sel of [ambito, land]) {
+    sel.addEventListener('change', () => hacer(conPais(land.value, ambito.value)));
+  }
+}
 
 let ambitoAdjudicatarios = '';
 
@@ -112,8 +149,9 @@ async function cargarAdjudicatarios() {
       pintarOtroAmbito(cont, d.otro_ambito);
       return;
     }
-    cont.innerHTML = `<p class="vacio">Noch keine Zuschläge in der Datenbank.
-      Historie laden: <code>python3 radar.py ingest --primera-carga</code></p>`;
+    cont.appendChild(crear('p', 'vacio', paisDe(ambitoAdjudicatarios)
+      ? `Keine Zuschläge aus diesem Land in dieser Auswahl. ${masDatos(ambitoAdjudicatarios)}`
+      : `Noch keine Zuschläge in der Datenbank. ${masDatos(ambitoAdjudicatarios)}`));
     return;
   }
 
@@ -174,10 +212,10 @@ function pintarOtroAmbito(cont, otro, hayAqui = false) {
       `${n === 1 ? 'fehlt' : 'fehlen'}:`
     : `In diesem Bereich gibt es keins mit diesem Namen, unter „${otro.nombre}“ ` +
       `${n === 1 ? 'eins' : fmtEntero(n)}:`));
-  const valor = 'categoria:' + otro.categoria;
+  const valor = conPais(paisDe(ambitoAdjudicatarios), 'categoria:' + otro.categoria);
   const b = crear('button', 'boton-sec', `Liste unter „${otro.nombre}“ ansehen`);
   b.addEventListener('click', () => {
-    $('adjudicatarios-ambito').value = valor;
+    mostrarAmbito('adjudicatarios', valor);
     $('adjudicatarios-ambito').dispatchEvent(new Event('change'));
   });
   aviso.appendChild(b);
@@ -391,21 +429,22 @@ function exportarPdf(partes, cabecera) {
   nativa.postMessage({ accion: 'pdf', nombre });
 }
 
-function textoAmbito(select) {
-  const op = select.options[select.selectedIndex];
-  return op ? op.textContent.trim() : '';
+function textoAmbito(vista) {
+  const [ambito, land] = selectoresAmbito(vista);
+  const op = ambito.options[ambito.selectedIndex];
+  return [op && op.textContent.trim(), nombrePais(land.value)].filter(Boolean).join(' · ');
 }
 
 $('analitica-pdf').addEventListener('click', () => {
   const rango = rangosAnalitica().find((r) => r.clave === rangoAnalitica);
-  const ambito = textoAmbito($('analitica-perfil'));
+  const ambito = textoAmbito('analitica');
   exportarPdf(['Auswertung', ambito, rango && rango.etiqueta],
     ['Auswertung', `Bereich: ${ambito}`, rango && `Zeitraum: ${rango.etiqueta}`]);
 });
 for (const tipo of ['organismo', 'competidor']) {
   $(`${tipo}-pdf`).addEventListener('click', () => {
     if (!fichaActual) return;
-    const ambito = textoAmbito($(`${tipo}-ambito`));
+    const ambito = textoAmbito(tipo);
     exportarPdf([tipo === 'organismo' ? 'Vergabestelle' : 'Wettbewerber', $('vista-titulo').textContent],
       [tipo === 'organismo' ? 'Vergabestelle' : 'Wettbewerber', $('vista-titulo').textContent,
        `Bereich: ${ambito}`]);
@@ -487,7 +526,7 @@ async function cargarFicha() {
   // La otra ficha se vacía: sus tarjetas llevan los mismos id, y al pulsar una frase de
   // esta se iba a la de aquella, que está escondida. Al volver a ella se pinta de nuevo.
   $(f.tipo === 'organismo' ? 'ficha-competidor' : 'ficha-organismo').textContent = '';
-  $(`${f.tipo}-ambito`).value = f.ambito;
+  mostrarAmbito(f.tipo, f.ambito);
   $(`${f.tipo}-favorito`).hidden = true;
   $('competidor-partner').hidden = true;
   $('vista-titulo').textContent = f.tipo === 'competidor' ? nombreEmpresa(f.nombre) : f.nombre;
@@ -1005,7 +1044,9 @@ function pintarFichaCompetidor(cont, d, ambito) {
       origen: 'competidor', bloque: 'comunidades', clave: bundesland, nombre: d.empresa,
       titulo: 'Wo es gewinnt', elemento: `Gewonnen: ${bundesland}` }) }));
   }
-  cont.appendChild(filaPortada([anios, donde]));
+  // Con otro país elegido no hay Bundesländer que repartir.
+  const fuera = paisDe(ambito) && paisDe(ambito) !== 'DE';
+  cont.appendChild(fuera ? anios : filaPortada([anios, donde]));
 
   const clientes = bloqueAnalitica('Wem es verkauft', 'Welche Vergabestellen erteilen ihm die meisten Zuschläge?',
     'ficha-clientes');
@@ -1337,7 +1378,7 @@ function irADesglose(d) {
     desde = rango.desde;
     if (d.periodo === undefined) periodo = rango.etiqueta;
   } else if (d.origen === 'vencimientos') {
-    ambito = perfilVencimiento ? `perfil:${perfilVencimiento}` : '';
+    ambito = conPais(paisVencimiento, perfilVencimiento ? `perfil:${perfilVencimiento}` : '');
   } else if (fichaActual) {
     ambito = fichaActual.ambito;
   }

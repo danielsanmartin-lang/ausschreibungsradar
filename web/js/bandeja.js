@@ -150,6 +150,7 @@ function limpiarFiltros() {
   $('q').value = '';
   $('perfil').value = '';
   $('estado').value = '';
+  $('land').value = '';
   $('bundesland').value = '';
   $('importe_min').value = '';
   $('vivas').checked = false;
@@ -208,6 +209,7 @@ function describirFiltros() {
   }
   for (const [id, fmt] of [
     ['perfil', (v) => v],
+    ['land', nombrePais],
     ['bundesland', (v) => v],
     ['importe_min', (v) => `ab ${eur.format(Number(v))}`],
   ]) {
@@ -258,22 +260,35 @@ function pintarCobertura(c) {
   // «2024-10» -> «10/2024». Los nombres salen del dato: una fuente nueva aparece sola.
   const mes = (d) => d.split('-').reverse().join('/');
   const fuentes = (c.fuentes || []).filter((f) => f.desde);
+  const nombreHistorico = (f) => (f.fuente === 'ted:nachbarn'
+    ? 'TED (Österreich, Schweiz, Niederlande)' : ETIQUETA_FUENTE[f.fuente] || f.fuente);
   const historico = fuentes
-    .map((f) => `${ETIQUETA_FUENTE[f.fuente] || f.fuente} ab ${mes(f.desde)}`).join(', ');
+    .map((f) => `${nombreHistorico(f)} ab ${mes(f.desde)}`).join(', ');
   const hayTed = fuentes.some((f) => f.fuente === 'ted');
 
   const puntos = [
-    ['Nicht jede Vergabe steht im Bekanntmachungsservice.',
+    ['Aus Österreich, der Schweiz und den Niederlanden kommen nur EU-weite Ausschreibungen.',
+     ' Sie stammen aus TED, dem Amtsblatt der EU. Was unter den Schwellenwerten liegt, steht ' +
+     'meist nur auf den nationalen Portalen (simap.ch, TenderNed und die österreichischen ' +
+     'Vergabeportale) und fehlt hier.'],
+    ['Aus diesen drei Ländern wird nur IT geladen – und was zu deinen Suchbegriffen passt.',
+     ' Bei „Weitere Ausschreibungen“ und in der Auswertung siehst du dort also keine ' +
+     'Bauleistungen oder Reinigung, bei Deutschland schon. Die Themen der IT sind ' +
+     'vergleichbar, „Übrige Ausschreibungen“ nicht.'],
+    ['Schweizer Beträge sind umgerechnet.',
+     ' Listen, Filter und Auswertung rechnen in Euro, mit einem festen Kurs. In der ' +
+     'Detailansicht steht der veröffentlichte Betrag in Franken daneben.'],
+    ['Nicht jede Vergabe aus Deutschland steht im Bekanntmachungsservice.',
      ' Oberhalb der EU-Schwellenwerte ist die Veröffentlichung dort seit dem 25.10.2023 ' +
      'Pflicht (§ 10a VgV). Darunter liefern viele Plattformen der Länder und Kommunen zu, ' +
      'aber nicht alle: Kleinere Ausschreibungen können hier fehlen.'],
     ['Was heute veröffentlicht wird, siehst du morgen.',
      ' Die Quelle stellt nur abgeschlossene Tage bereit, nie den laufenden.'],
-    ['Manche Ausschreibungen haben kein Bundesland.',
+    ['Manche deutsche Ausschreibungen haben kein Bundesland.',
      ' Nicht jede Bekanntmachung nennt eine Region' +
      (hayTed ? ', und bei TED fehlt sie immer' : '') + '. Im Posteingang und in der Suche ' +
      'siehst du diese Ausschreibungen trotzdem. Sie verschwinden aber, sobald du nach einem ' +
-     'Bundesland filterst, und fehlen in den Länder-Grafiken der Auswertung.'],
+     'Bundesland filterst, und fehlen in den Bundesländer-Grafiken der Auswertung.'],
     // Al revés que en España: ver `origen_nuts` en `radar/sources/oeffentlichevergabe.py`.
     ['Das Bundesland ist meist das des Leistungsorts, nicht das der Vergabestelle.',
      ' Kauft eine Bundesbehörde in Bonn für einen Standort in Sachsen ein, zählt Sachsen. ' +
@@ -443,6 +458,8 @@ async function cargarResumen() {
 
   llenarSelect($('perfil'),
                d.por_perfil.map((p) => [p.perfil, `${p.perfil} (${p.total})`]));
+  llenarSelect($('land'),
+               d.laender.map((p) => [p.land, `${paisConBandera(p.land)} (${p.total})`]));
   llenarSelect($('bundesland'),
                d.bundesland.map((c) => [c.bundesland, `${c.bundesland} (${c.total})`]));
   // Los de Analítica y Adjudicatarios son otros controles, no el mismo: el de arriba
@@ -618,6 +635,10 @@ function pildora(texto, { clase = '', ico = null, titulo = '' } = {}) {
   if (titulo) el.title = titulo;
   return el;
 }
+
+// De qué país es. En todas las tarjetas, también en las alemanas: si solo la llevaran las de
+// fuera, habría que saberse la regla para leer una que no la lleva.
+const pildoraPais = (land) => pildora(paisConBandera(land), { clase: 'pais', titulo: 'Land' });
 
 // La ganó un partner, o una UTE con uno dentro. Se marcan a mano, en Adjudicatarios o en
 // la ficha de la empresa; `nombre` es el partner y no la adjudicataria, que puede ser la UTE.
@@ -859,6 +880,7 @@ function tarjeta(it) {
       : `vor ${desde} ${desde === 1 ? 'Tag' : 'Tagen'} veröffentlicht`;
     meta.appendChild(pildora('Neu', { clase: 'nueva', ico: 'ico-destello', titulo: cuando }));
   }
+  if (it.land) meta.appendChild(pildoraPais(it.land));
   // `perfil` puede traer varios separados por coma: una licitación de protección de
   // correo con formación casa con dos perfiles y antes salía duplicada en la lista.
   for (const p of (it.perfil || '').split(',').filter(Boolean)) {
@@ -956,7 +978,8 @@ function tarjeta(it) {
   // solo con las señales que deciden.
   const metaSec = el.querySelector('.meta-sec');
   const sec = [
-    it.bundesland,
+    // Fuera de Alemania no hay Bundesland: en su sitio va la ciudad, que ayuda igual a situarla.
+    it.bundesland || (it.land && it.land !== 'DE' ? it.lugar : ''),
     it.nivel_admin,
     it.procedimiento,
     ETIQUETA_FUENTE[it.fuente] || it.fuente,
@@ -976,6 +999,7 @@ function tarjeta(it) {
 let cargandoMas = false;
 
 async function cargarLista(reset = true) {
+  ajustarBundesland('land', 'bundesland');
   // Sin `reset` esto es «Mehr laden»: añade al final, así que no se vacía nada ni se
   // avisa de carga; lo que hay en pantalla sigue siendo válido.
   if (!reset && cargandoMas) return;

@@ -802,6 +802,9 @@ button.kpi.activo .t { color: var(--acento-texto); }
   font: inherit; font-size: var(--txt-sm); padding: 0 0 0 var(--e-1); text-decoration: underline;
 }
 .selector-ambito optgroup { font-weight: 650; }
+.selector-land { flex: none; }
+/* El de Bundesland, con un país que no es Alemania: se ve que está y que no se puede. */
+.filtros select:disabled { opacity: .45; }
 
 /* --- Campos -------------------------------------------------------------------
  *
@@ -1335,6 +1338,9 @@ summary.apartado-titulo { cursor: pointer; }
 .pill .ico { width: 12px; height: 12px; stroke-width: 2; }
 
 .pill.importe { background: var(--relleno); color: var(--texto); font-weight: 600; font-variant-numeric: tabular-nums; }
+/* El país va en todas las tarjetas: con fondo para encontrarlo, sin color para no competir
+   con lo que decide. La bandera ya destaca sola. */
+.pill.pais { background: var(--relleno); color: var(--texto); }
 .pill.perfil { background: var(--acento-tenue); color: var(--acento-texto); }
 /* La temática de las fichas de «Otras licitaciones»: en qué estante está. */
 .pill.tema { background: var(--turquesa-tenue); color: var(--turquesa); }

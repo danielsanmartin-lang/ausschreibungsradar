@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from datetime import date, timedelta
 
-from .. import db
+from .. import db, paises
 from ..model import ESTADO_ADJUDICADA, ESTADO_ANULADA, ESTADO_PREVIO, ESTADO_RESUELTA
 from ._comun import (nombre_de_empresa, _codigos_cpv, _condicion_viva, _divisiones_cpv, _entrada_expedientes,
                      _firma_de_la_base, _GRUPO, _mediana, _mediana_redondeada, _MEMO,
@@ -80,6 +81,10 @@ MESES_RENOVACION = 6
 # —y con el total de su comunidad—, que es lo mismo que hace el bloque de importes con
 # los cinco mayores: el outlier se ve, no se esconde.
 IMPORTE_MAXIMO_COMPARABLE = 50_000_000
+
+# Con menos adjudicaciones con importe que esto no se da la mediana de un país: con dos es
+# la media de dos contratos y no dice cómo se compra allí.
+MINIMO_MEDIANA_PAIS = 5
 
 # Días entre la publicación y el cierre del plazo. Los cortes salen de la propia base:
 # la mediana son 20 días y la mitad de los expedientes caen entre 15 y 31, así que un
@@ -707,8 +712,12 @@ def _reparto_por_comunidad(filas: list, campo: str) -> dict:
     }
 
 
-def _bloque_comunidades(con, ambito, desde, hasta) -> dict:
+def _bloque_comunidades(con, ambito, desde, hasta) -> dict | None:
     """Dónde se adjudica el dinero, y dónde hay dinero vivo ahora mismo.
+
+    Solo Alemania: los demás países no tienen Bundesländer de estos, y contarlos como «sin
+    Bundesland» haría parecer que al dato alemán le faltan. Con otro país elegido no hay
+    bloque (None). El reparto entre países es `_bloque_paises`.
 
     Es el ÚNICO sitio de la pestaña donde se suman importes, y hace falta explicar por
     qué no contradice a los otros bloques. La suma del mercado sería un número inventado
@@ -733,6 +742,8 @@ def _bloque_comunidades(con, ambito, desde, hasta) -> dict:
     de hoy —un pliego abierto publicado en 2024 sigue abierto hoy— y lo ignoran, igual
     que la cartera y las renovaciones.
     """
+    if ambito.land not in (None, paises.ALEMANIA):
+        return None
     adjudicadas, activas = _filas_comunidades(con, ambito, desde, hasta)
     datos = {
         "adjudicadas": _reparto_por_comunidad(adjudicadas, "adj"),
@@ -746,6 +757,31 @@ def _filas_comunidades(con, ambito, desde, hasta) -> tuple[list, list]:
     """Los expedientes de los dos repartos territoriales: los adjudicados del rango y los
     que tienen dinero en juego hoy. Las reglas están en `_bloque_comunidades`; aquí van
     aparte para que el desglose de una baldosa enseñe exactamente estas filas."""
+    if ambito.land not in (None, paises.ALEMANIA):
+        return [], []
+    filas = _filas_territorio(con, replace(ambito, land=paises.ALEMANIA))
+    adjudicadas = [f for f in filas
+                   if f["adjudicada"] and f["adj"] is not None and _en_rango(f, desde, hasta)]
+    # «No adjudicada» además de «en plazo»: la fuente a veces deja el estado en vivo
+    # después de publicar la adjudicación, y ese dinero ya no está en juego.
+    activas = [f for f in filas
+               if f["abierta"] and not f["adjudicada"] and f["pres"] is not None]
+    return adjudicadas, activas
+
+
+def _en_rango(f, desde, hasta) -> bool:
+    """Lo mismo que el HAVING de `_rango`, incluido que un mes NULL no pasa el filtro."""
+    if f["mes"] is None:
+        return not desde and not hasta
+    if desde and f["mes"] < desde:
+        return False
+    if hasta and f["mes"] > hasta:
+        return False
+    return True
+
+
+def _filas_territorio(con, ambito) -> list:
+    """Un registro por expediente, con dónde está y su dinero sumado por lotes."""
     entrada, params = _entrada_expedientes(ambito)
     viva, p_viva = _condicion_viva()
     # El orden de los parámetros es el de APARICIÓN en el texto: `viva` va en el SELECT,
@@ -754,7 +790,7 @@ def _filas_comunidades(con, ambito, desde, hasta) -> tuple[list, list]:
     por_lote = (
         f"SELECT {_GRUPO} AS g, COALESCE(l.lote_num, '') AS lote,"
         " MIN(substr(l.fecha_publicacion, 1, 7)) AS mes,"
-        " MAX(l.bundesland) AS bundesland,"
+        " MAX(l.bundesland) AS bundesland, MAX(l.land) AS land,"
         " MAX(l.importe_adjudicacion) AS adj,"
         " MAX(l.importe_referencia) AS pres,"
         " MAX(l.organo) AS organo,"
@@ -764,32 +800,51 @@ def _filas_comunidades(con, ambito, desde, hasta) -> tuple[list, list]:
         " MAX(CASE WHEN l.importe_adjudicacion IS NOT NULL THEN 1 ELSE 0 END) AS adjudicada"
         f"{entrada} GROUP BY g, lote"
     )
-    filas = list(con.execute(
+    return list(con.execute(
         "SELECT g, MIN(mes) AS mes, MAX(bundesland) AS bundesland,"
-        " SUM(adj) AS adj, SUM(pres) AS pres,"
+        " MAX(land) AS land, SUM(adj) AS adj, SUM(pres) AS pres,"
         " MAX(organo) AS organo, MAX(objeto) AS objeto, MAX(id) AS id,"
         " MAX(abierta) AS abierta, MAX(adjudicada) AS adjudicada"
         f" FROM ({por_lote}) GROUP BY g",
         p_viva + params,
     ))
 
-    def en_rango(f) -> bool:
-        """Lo mismo que el HAVING de `_rango`, incluido que un mes NULL no pasa el filtro."""
-        if f["mes"] is None:
-            return not desde and not hasta
-        if desde and f["mes"] < desde:
-            return False
-        if hasta and f["mes"] > hasta:
-            return False
-        return True
 
-    adjudicadas = [f for f in filas
-                   if f["adjudicada"] and f["adj"] is not None and en_rango(f)]
-    # «No adjudicada» además de «en plazo»: la fuente a veces deja el estado en vivo
-    # después de publicar la adjudicación, y ese dinero ya no está en juego.
-    activas = [f for f in filas
-               if f["abierta"] and not f["adjudicada"] and f["pres"] is not None]
-    return adjudicadas, activas
+def _bloque_paises(con, ambito, desde, hasta) -> dict | None:
+    """Los cuatro países, uno al lado de otro. Con uno elegido no hay nada que comparar.
+
+    La cuenta de cada país es la de expedientes del rango, así que las cuatro suman la de
+    la cabecera. `abiertas` es de hoy, como en el resto de la pestaña. El dinero va como en
+    `_bloque_comunidades`: por lotes y con los contratos enormes aparte, que con uno solo de
+    3.000 M€ los otros tres países no se verían.
+    """
+    if ambito.land:
+        return None
+    por = {clave: {"land": clave, "nombre": nombre, "expedientes": 0, "abiertas": 0,
+                   "adjudicados": 0, "_adj": [], "excluidos": 0, "importe_excluido": 0.0}
+           for clave, nombre in paises.PAISES.items()}
+    for f in _filas_territorio(con, ambito):
+        d = por.get(f["land"])
+        if d is None:
+            continue
+        if f["abierta"] and not f["adjudicada"]:
+            d["abiertas"] += 1
+        if not _en_rango(f, desde, hasta):
+            continue
+        d["expedientes"] += 1
+        if f["adjudicada"] and f["adj"] is not None:
+            d["adjudicados"] += 1
+            if f["adj"] > IMPORTE_MAXIMO_COMPARABLE:
+                d["excluidos"] += 1
+                d["importe_excluido"] += f["adj"]
+            else:
+                d["_adj"].append(f["adj"])
+    for d in por.values():
+        importes = sorted(d.pop("_adj"))
+        d["importe"] = sum(importes)
+        d["mediana"] = _mediana(importes) if len(importes) >= MINIMO_MEDIANA_PAIS else None
+    return {"paises": sorted(por.values(), key=lambda d: (-d["expedientes"], d["nombre"])),
+            "importe_maximo": IMPORTE_MAXIMO_COMPARABLE}
 
 
 def _bloque_plazo(con, ambito, desde, hasta) -> dict:
@@ -1904,7 +1959,7 @@ def _bloque_comparativa_perfiles(con, ambito: Ambito, desde: str | None,
     if ambito.mercado:
         return None
     if ambito.perfil:
-        todos = Ambito()
+        todos = Ambito(land=ambito.land)
         hoy = date.today()
         clave_todos = (_firma_de_la_base(con), todos, desde, hasta, hoy)
         if clave_todos in _MEMO:
@@ -1937,7 +1992,7 @@ def _bloque_comparativa_perfiles(con, ambito: Ambito, desde: str | None,
     viva, p_viva = _condicion_viva()
     filas = []
     for p in perfiles:
-        amb_p = Ambito(perfil=p)
+        amb_p = Ambito(perfil=p, land=ambito.land)
         base, p_base = _expedientes(amb_p, desde, hasta)
         n_exp = con.execute(f"SELECT COUNT(*) FROM ({base})", p_base).fetchone()[0]
         if not n_exp:
@@ -1965,7 +2020,7 @@ def _bloque_comparativa_perfiles(con, ambito: Ambito, desde: str | None,
 
 
 def analitica(con: sqlite3.Connection, *, perfil: str | None = None,
-              categoria: str | None = None,
+              categoria: str | None = None, land: str | None = None,
               desde: str | None = None, hasta: str | None = None) -> dict:
     """Qué patrones tiene este mercado: cuándo publica, a cuánto cierra, contra quién.
 
@@ -1989,8 +2044,11 @@ def analitica(con: sqlite3.Connection, *, perfil: str | None = None,
     Con `categoria` se mira una temática del mercado entera (ver `Ambito`) en lugar de
     lo que traen los perfiles. Entonces no hay cartera: la cartera es tu triaje y tus
     puntuaciones, y de una temática no hay ni lo uno ni lo otro.
+
+    Con `land` se queda en un país. Los Bundesländer solo salen si ese país es Alemania o
+    si no se ha elegido ninguno.
     """
-    ambito = Ambito.de(perfil, categoria)
+    ambito = Ambito.de(perfil, categoria, land)
     hoy = date.today()
     # Con la fecha: la evolución compara «hasta hoy», y mañana es otro día.
     clave = (_firma_de_la_base(con), ambito, desde, hasta, hoy)
@@ -2006,7 +2064,7 @@ def analitica(con: sqlite3.Connection, *, perfil: str | None = None,
 
     datos = {
         "generado_para": {
-            "perfil": ambito.perfil, "categoria": ambito.categoria,
+            "perfil": ambito.perfil, "categoria": ambito.categoria, "land": ambito.land,
             "ambito": ambito.etiqueta, "mercado": ambito.mercado,
             "desde": desde, "hasta": hasta,
             "expedientes": expedientes, "anuncios": anuncios,
@@ -2018,6 +2076,7 @@ def analitica(con: sqlite3.Connection, *, perfil: str | None = None,
         "ciclo": _bloque_ciclo(con, ambito, desde, hasta),
         "cpv": _bloque_cpv(con, ambito, desde, hasta),
         "comunidades": _bloque_comunidades(con, ambito, desde, hasta),
+        "paises": _bloque_paises(con, ambito, desde, hasta),
         "plazo": _bloque_plazo(con, ambito, desde, hasta),
         "procedimiento": _bloque_procedimiento(con, ambito, desde, hasta),
         "organos": _bloque_organos(con, ambito, desde, hasta),

@@ -8,7 +8,7 @@ import re
 import sqlite3
 from datetime import datetime
 
-from .. import avisos_llamadas, enlaces
+from .. import avisos_llamadas, enlaces, paises
 from ._comun import _entrada_expedientes, _marca_visita, ESTADOS_PROTEGIDOS
 from ._bandeja import contar, sin_revisar_por_plazo
 from ._sda import sda_sin_decidir, sda_vigentes
@@ -105,9 +105,18 @@ def resumen(con: sqlite3.Connection, *, en_marcha: bool = False,
                     GROUP BY l.bundesland ORDER BY total DESC"""
             )
         ],
+        "laender": _paises_con_fichas(con),
         "fuentes": salud(con, en_marcha),
         "cobertura": cobertura(con),
     }
+
+
+def _paises_con_fichas(con) -> list[dict]:
+    """Todos los países de la aplicación, con cuántas licitaciones de cada uno hay en la
+    bandeja. También los que están a cero: que un país salga con «(0)» dice que se busca en
+    él y no ha casado nada, y que no salga, que la aplicación no lo conoce."""
+    return [{"land": clave, "nombre": nombre, "total": contar(con, solo_vivas=False, land=clave)}
+            for clave, nombre in paises.PAISES.items()]
 
 
 def cobertura(con) -> dict:
@@ -140,6 +149,7 @@ NOMBRE_FUENTE = {
     "oeffentlichevergabe": "Bekanntmachungsservice",
     "oeffentlichevergabe:markterkundung": "Bekanntmachungsservice (Markterkundungen)",
     "ted": "TED",
+    paises.FUENTE_VECINOS: "TED (Österreich, Schweiz, Niederlande)",
 }
 
 

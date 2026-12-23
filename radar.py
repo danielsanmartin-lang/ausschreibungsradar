@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Ausschreibungsradar – Suche in öffentlichen Ausschreibungen in Deutschland.
+"""Ausschreibungsradar – Suche in öffentlichen Ausschreibungen in Deutschland, Österreich,
+der Schweiz und den Niederlanden.
 
 Eigenständiges Werkzeug: keine Verbindung zu CRM oder anderen persönlichen Systemen.
 Alles liegt in diesem Ordner (SQLite-Datenbank in data/ausschreibungen.db).
 
     python3 radar.py ingest                    # Neues seit dem letzten Abruf
     python3 radar.py ingest --primera-carga    # neue Installation: holt die Historie
-    python3 radar.py ingest --fuente ted       # nur eine Quelle
+    python3 radar.py ingest --fuente ted:nachbarn   # nur eine Quelle (hier: AT, CH, NL)
     python3 radar.py ingest --backfill 2025    # Historie eines Jahres
     python3 radar.py match                     # wertet die Suchprofile ohne Abruf neu aus
     python3 radar.py clasificar                # ordnet alles neu nach Themen

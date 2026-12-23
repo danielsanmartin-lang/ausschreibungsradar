@@ -93,7 +93,7 @@ def _fichas_del_ambito(ambito: Ambito | None) -> tuple[str, list]:
     deduplica aquí y no con un `GROUP BY l.id` sobre el cruce porque, además, es lo que
     decide por dónde entra la consulta (ver `competencia`).
     """
-    if ambito is None or not (ambito.perfil or ambito.categoria):
+    if ambito in (None, Ambito()):
         return "SELECT DISTINCT licitacion_id AS lid FROM matches", []
     sub, params = ambito.fichas()
     return f"SELECT lid FROM ({sub})", params
@@ -153,7 +153,7 @@ def _enlazar_por_nif(filas, claves: dict[str, str | None]):
     return canonica
 
 
-def _ranking_empresas(filas, limite: int) -> tuple[list[dict], int]:
+def _ranking_empresas(filas, limite: int | None) -> tuple[list[dict], int]:
     """Agrupa por empresa —con sus variantes de razón social y NIF/CIF— y ordena.
 
     Lo comparten la pestaña Adjudicatarios y el bloque «Quién gana» de la Analítica: si
@@ -285,7 +285,9 @@ def adjudicatarios(con: sqlite3.Connection, *, ambito: Ambito | None = None,
              {entrada} AND l.adjudicatario IS NOT NULL""",
         params,
     ).fetchall()
-    todas, distintas = _ranking_empresas(filas, len(filas))
+    # Sin tope: el número de anuncios no lo es de empresas. Un acuerdo marco tiene varias, y
+    # con ese tope 9 adjudicaciones suizas enseñaban 9 empresas de 19.
+    todas, distintas = _ranking_empresas(filas, None)
     buscado = _normalizar_busqueda(q)
     clave_buscada = normalizar_empresa(q) if buscado else None
     elegidas = [
@@ -297,7 +299,7 @@ def adjudicatarios(con: sqlite3.Connection, *, ambito: Ambito | None = None,
     en_toda_la_it = ambito is not None and ambito.categoria == categorias.TODA_LA_IT
     if (buscado and buscar_fuera and not en_toda_la_it
             and len(elegidas) < UMBRAL_BUSCAR_FUERA):
-        it = Ambito.de(categoria=categorias.TODA_LA_IT)
+        it = Ambito.de(categoria=categorias.TODA_LA_IT, land=ambito.land if ambito else None)
         # Todas las que casan, no las primeras: hay que quitar las que ya salen aquí.
         fuera = adjudicatarios(con, ambito=it, q=q, limite=10_000,
                                buscar_fuera=False)["items"]

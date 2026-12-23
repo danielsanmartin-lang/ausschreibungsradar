@@ -26,7 +26,7 @@ def _ficha(con, clave: str) -> dict | None:
     adjudicatario del primero de sus anuncios que los traiga."""
     donde, params = _donde(clave)
     filas = con.execute(
-        f"""SELECT id, objeto, organo, organo_telefono, organo_email, adjudicatario
+        f"""SELECT id, objeto, organo, land, organo_telefono, organo_email, adjudicatario
               FROM licitaciones WHERE {donde}
              ORDER BY estado = '{ESTADO_PREVIO}', fecha_publicacion DESC, id DESC""", params).fetchall()
     if not filas:

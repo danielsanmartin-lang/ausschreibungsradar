@@ -1,0 +1,670 @@
+{
+ "notices": {
+  "nl_premio_lotes": {
+   "contract-duration-start-date-lot": [
+    "2026-01-01+01:00",
+    "2026-01-01+01:00"
+   ],
+   "notice-type": "can-standard",
+   "publication-number": "761147-2026",
+   "contract-conclusion-date": [
+    "2025-12-29+01:00",
+    "2025-12-29+01:00"
+   ],
+   "result-value-notice": "204000.0",
+   "procedure-identifier": "006db73c-7cf6-4d8e-a53f-14734485c74f",
+   "buyer-country-sub": [
+    "NL416"
+   ],
+   "total-value": 204000,
+   "winner-identifier": [
+    "82361185",
+    "71730230"
+   ],
+   "winner-selection-status": [
+    "selec-w",
+    "selec-w"
+   ],
+   "publication-date": "2026-11-03+01:00",
+   "received-submissions-type-code": [
+    "t-esubm",
+    "t-sme",
+    "tenders",
+    "t-esubm",
+    "t-sme",
+    "tenders"
+   ],
+   "winner-decision-date": [
+    "2025-12-25+01:00",
+    "2025-12-25+01:00"
+   ],
+   "links": {
+    "pdf": {
+     "DEU": "https://ted.europa.eu/de/notice/761147-2026/pdf",
+     "ENG": "https://ted.europa.eu/en/notice/761147-2026/pdf"
+    },
+    "html": {
+     "DEU": "https://ted.europa.eu/de/notice/-/detail/761147-2026",
+     "ENG": "https://ted.europa.eu/en/notice/-/detail/761147-2026"
+    }
+   },
+   "identifier-lot": [
+    "LOT-0001",
+    "LOT-0002"
+   ],
+   "contract-duration-end-date-lot": [
+    "2030-12-31+01:00",
+    "2030-12-31+01:00"
+   ],
+   "buyer-city": {
+    "mul": [
+     "Boxmeer"
+    ]
+   },
+   "buyer-email": [
+    "vergabe@example.org"
+   ],
+   "notice-identifier": "56b72fa5-435c-4a39-8fff-0656f4ef3649",
+   "title-proc": {
+    "nld": "Grondwatermeetnet gemeente Land van Cuijk"
+   },
+   "dispatch-date": "2026-11-02+01:00",
+   "total-value-cur": [
+    "EUR"
+   ],
+   "buyer-legal-type": [
+    "ra"
+   ],
+   "buyer-country": [
+    "NLD"
+   ],
+   "received-submissions-type-val": [
+    "3",
+    "1",
+    "3",
+    "3",
+    "1",
+    "3"
+   ],
+   "tender-value-cur": [
+    "EUR"
+   ],
+   "tender-value": [
+    "200558.0",
+    "3000.0"
+   ],
+   "description-lot": {
+    "nld": [
+     "Beheer, onderhoud en aanleg",
+     "Webportaal"
+    ]
+   },
+   "procedure-type": "open",
+   "classification-cpv": [
+    "71700000",
+    "76443000",
+    "71700000",
+    "71700000",
+    "48000000",
+    "76443000",
+    "48000000",
+    "76443000"
+   ],
+   "contract-nature": [
+    "services",
+    "services",
+    "services"
+   ],
+   "buyer-name": {
+    "nld": [
+     "Gemeente Land van Cuijk"
+    ]
+   },
+   "buyer-internet-address": [
+    "https://www.gemeente-landvancuijk.nl"
+   ],
+   "winner-name": {
+    "nld": [
+     "Avallo Advies B.V.",
+     "Blik Sensing B.V."
+    ]
+   },
+   "notice-title": {
+    "nld": "Nederland – Meet- en controlediensten – Grondwatermeetnet gemeente Land van Cuijk",
+    "fra": "Pays-Bas – Services de surveillance et de contrôle – Grondwatermeetnet gemeente Land van Cuijk",
+    "deu": "Niederlande – Kontroll- und Überwachungsleistungen – Grondwatermeetnet gemeente Land van Cuijk",
+    "eng": "Netherlands – Monitoring and control services – Grondwatermeetnet gemeente Land van Cuijk"
+   },
+   "result-value-cur-notice": "EUR",
+   "title-lot": {
+    "nld": [
+     "Beheer, onderhoud en aanleg",
+     "Webportaal"
+    ]
+   },
+   "description-proc": {
+    "nld": "betreft aanbesteding grondwatermeetnet bestaande uit 2 percelen; Perceel 1; -aanleg nieuwe peilbuizen -verwijderen bestaande peilbuizen -leasecontract meetapparatuur -beheer en onderhoud Perceel 2; -betreft het ontsluiten van data via een digitaal portaal, inclusief bijbehorende (technische) ondersteuning en (applicatie) beheer. €0"
+   }
+  },
+  "nl_licitacion": {
+   "notice-type": "cn-standard",
+   "publication-number": "152186-2025",
+   "procedure-identifier": "f741791a-cda1-458c-a68a-cde153cc159a",
+   "buyer-country-sub": [
+    "NL211",
+    "NL226"
+   ],
+   "total-value": 90000,
+   "document-url-lot": [
+    "https://s2c.mercell.com/today/139546"
+   ],
+   "publication-date": "2025-03-07+01:00",
+   "estimated-value-proc": "90000",
+   "links": {
+    "pdf": {
+     "DEU": "https://ted.europa.eu/de/notice/152186-2025/pdf",
+     "ENG": "https://ted.europa.eu/en/notice/152186-2025/pdf"
+    },
+    "html": {
+     "DEU": "https://ted.europa.eu/de/notice/-/detail/152186-2025",
+     "ENG": "https://ted.europa.eu/en/notice/-/detail/152186-2025"
+    }
+   },
+   "identifier-lot": [
+    "LOT-0000"
+   ],
+   "buyer-city": {
+    "mul": [
+     "Zwolle",
+     "Arnhem"
+    ]
+   },
+   "buyer-email": [
+    "vergabe@example.org",
+    "vergabe@example.org"
+   ],
+   "notice-identifier": "4a0c689b-ec78-4947-afb2-2f556345c25c",
+   "deadline-receipt-request": [
+    "2025-03-06T13:09:00Z"
+   ],
+   "title-proc": {
+    "nld": "test soc"
+   },
+   "estimated-value-lot": [
+    "90000"
+   ],
+   "duration-period-value-lot": [
+    "48"
+   ],
+   "dispatch-date": "2025-03-06Z",
+   "total-value-cur": [
+    "EUR"
+   ],
+   "estimated-value-cur-lot": [
+    "EUR"
+   ],
+   "estimated-value-cur-proc": "EUR",
+   "buyer-country": [
+    "NLD",
+    "NLD"
+   ],
+   "duration-period-unit-lot": [
+    "MONTH"
+   ],
+   "description-lot": {
+    "nld": [
+     "test"
+    ]
+   },
+   "procedure-type": "restricted",
+   "classification-cpv": [
+    "72000000",
+    "72000000"
+   ],
+   "contract-nature": [
+    "services",
+    "services"
+   ],
+   "buyer-name": {
+    "nld": [
+     "Vitens N.V.",
+     "Rechtbank Gelderland, Locatie Arnhem"
+    ]
+   },
+   "buyer-internet-address": [
+    "https://www.vitens.nl/"
+   ],
+   "notice-title": {
+    "nld": "Nederland – IT-diensten: adviezen, softwareontwikkeling, internet en ondersteuning – test soc",
+    "fra": "Pays-Bas – Services de technologies de l'information, conseil, développement de logiciels, internet et appui – test soc",
+    "deu": "Niederlande – IT-Dienste: Beratung, Software-Entwicklung, Internet und Hilfestellung – test soc",
+    "eng": "Netherlands – IT services: consulting, software development, Internet and support – test soc"
+   },
+   "title-lot": {
+    "nld": [
+     "test soc"
+    ]
+   },
+   "description-proc": {
+    "nld": "test"
+   },
+   "internal-identifier-proc": "222test"
+  },
+  "ch_premio": {
+   "contract-duration-start-date-lot": [
+    "2025-08-01+02:00"
+   ],
+   "notice-type": "can-standard",
+   "publication-number": "515027-2025",
+   "contract-conclusion-date": [
+    "2025-08-05+02:00"
+   ],
+   "result-value-notice": "680000.0",
+   "procedure-identifier": "6e454b52-4606-431c-80a1-92f7e17c64db",
+   "buyer-country-sub": [
+    "CH040"
+   ],
+   "total-value": 680000,
+   "winner-identifier": [
+    "5d4431fd-dfb8-43bd-b51d-ac4bd5283784",
+    "8c32158e-9664-4cfc-b660-f0d339de1a2b",
+    "f4978cd1-5f69-435b-aff6-b0d78ac456d9",
+    "f08c8545-eed3-4d5b-a923-9f788bdacae5"
+   ],
+   "winner-selection-status": [
+    "selec-w"
+   ],
+   "publication-date": "2025-08-06+02:00",
+   "received-submissions-type-code": [
+    "tenders"
+   ],
+   "links": {
+    "pdf": {
+     "DEU": "https://ted.europa.eu/de/notice/515027-2025/pdf",
+     "ENG": "https://ted.europa.eu/en/notice/515027-2025/pdf"
+    },
+    "html": {
+     "DEU": "https://ted.europa.eu/de/notice/-/detail/515027-2025",
+     "ENG": "https://ted.europa.eu/en/notice/-/detail/515027-2025"
+    }
+   },
+   "identifier-lot": [
+    "LOT-0007"
+   ],
+   "contract-duration-end-date-lot": [
+    "2029-08-01+02:00"
+   ],
+   "buyer-city": {
+    "mul": [
+     "Zürich"
+    ]
+   },
+   "buyer-email": [
+    "vergabe@example.org"
+   ],
+   "notice-identifier": "689c7d1b-e356-4308-9b3c-320fd5816c08",
+   "title-proc": {
+    "deu": "Ressourcen Digital Campus",
+    "eng": "Ressources Digital Campus"
+   },
+   "dispatch-date": "2025-08-05+02:00",
+   "total-value-cur": [
+    "CHF"
+   ],
+   "buyer-legal-type": [
+    "body-pl"
+   ],
+   "buyer-country": [
+    "CHE"
+   ],
+   "received-submissions-type-val": [
+    "4"
+   ],
+   "tender-value-cur": [
+    "CHF"
+   ],
+   "tender-value": [
+    "170000.0",
+    "170000.0",
+    "170000.0",
+    "170000.0"
+   ],
+   "description-lot": {
+    "deu": [
+     "Siehe Pflichtenheft."
+    ],
+    "eng": [
+     "According specification."
+    ]
+   },
+   "procedure-type": "open",
+   "classification-cpv": [
+    "72260000",
+    "72260000"
+   ],
+   "contract-nature": [
+    "services",
+    "services"
+   ],
+   "buyer-name": {
+    "deu": [
+     "ETH Zürich - Abt. Informatikdienste"
+    ],
+    "eng": [
+     "ETH Zurich - IT Department"
+    ]
+   },
+   "buyer-internet-address": [
+    "https://www.ethz.ch"
+   ],
+   "winner-name": {
+    "deu": [
+     "DE_Inacta AG",
+     "DE_Indema AG",
+     "DE_Lufthansa Industry Solutions BS GmbH, Raunheim (D), Zweigniederlassung Bern",
+     "DE_ProfiLogic AG"
+    ],
+    "eng": [
+     "EN_Inacta AG",
+     "EN_Indema AG",
+     "EN_Lufthansa Industry Solutions BS GmbH, Raunheim (D), Zweigniederlassung Bern",
+     "EN_ProfiLogic AG"
+    ]
+   },
+   "notice-title": {
+    "nld": "Zwitserland – Diensten in verband met software – Ressourcen Digital Campus",
+    "fra": "Suisse – Services relatifs aux logiciels – Ressourcen Digital Campus",
+    "deu": "Schweiz – Dienstleistungen in Verbindung mit Software – Ressourcen Digital Campus",
+    "eng": "Switzerland – Software-related services – Ressources Digital Campus"
+   },
+   "result-value-cur-notice": "CHF",
+   "title-lot": {
+    "deu": [
+     "EDMS Elektronisches Dokumenten Management System"
+    ],
+    "eng": [
+     "EDMS Electronic document management system"
+    ]
+   },
+   "description-proc": {
+    "deu": "Gemäss Pflichtenheft",
+    "eng": "According specifications."
+   }
+  },
+  "ch_phishing": {
+   "notice-identifier": "cfce0fd8-0f82-46e5-ac64-227347c620c3",
+   "deadline-receipt-request": [
+    "2026-12-08T19:00:00+01:00"
+   ],
+   "title-proc": {
+    "deu": "Phishing Plattform"
+   },
+   "notice-type": "cn-standard",
+   "publication-number": "723264-2026",
+   "dispatch-date": "2026-10-19+02:00",
+   "buyer-legal-type": [
+    "body-pl-ra"
+   ],
+   "procedure-identifier": "fd2295fd-04bf-47b8-8ae7-1387c0fe5c3e",
+   "buyer-country-sub": [
+    "CH040"
+   ],
+   "buyer-country": [
+    "CHE"
+   ],
+   "description-lot": {
+    "deu": [
+     "Mit der vorliegenden Ausschreibung soll ein Rahmenvertrag für die direkte Beschaffung von Software sowie Service-Level (Betriebs-, Wartungs- und Supportleistungen) vergeben werden. Gegenstand der Beschaffung ist eine Softwarelösung inkl. Service-Level ausschliesslich zur Durchführung und Verwaltung von Phishing-Simulationen sowie zur Meldung und Analyse verdächtiger E-Mails. Die Lösung soll eine a"
+    ]
+   },
+   "procedure-type": "open",
+   "classification-cpv": [
+    "72000000",
+    "72000000",
+    "48000000"
+   ],
+   "contract-nature": [
+    "services",
+    "services"
+   ],
+   "publication-date": "2026-10-20+02:00",
+   "buyer-name": {
+    "deu": [
+     "Kanton Zürich Finanzdirektion Amt für Informatik"
+    ]
+   },
+   "links": {
+    "pdf": {
+     "DEU": "https://ted.europa.eu/de/notice/723264-2026/pdf",
+     "ENG": "https://ted.europa.eu/en/notice/723264-2026/pdf"
+    },
+    "html": {
+     "DEU": "https://ted.europa.eu/de/notice/-/detail/723264-2026",
+     "ENG": "https://ted.europa.eu/en/notice/-/detail/723264-2026"
+    }
+   },
+   "identifier-lot": [
+    "LOT-0000"
+   ],
+   "notice-title": {
+    "nld": "Zwitserland – IT-diensten: adviezen, softwareontwikkeling, internet en ondersteuning – Phishing Plattform",
+    "fra": "Suisse – Services de technologies de l'information, conseil, développement de logiciels, internet et appui – Phishing Plattform",
+    "deu": "Schweiz – IT-Dienste: Beratung, Software-Entwicklung, Internet und Hilfestellung – Phishing Plattform",
+    "eng": "Switzerland – IT services: consulting, software development, Internet and support – Phishing Plattform"
+   },
+   "buyer-city": {
+    "mul": [
+     "Zürich"
+    ]
+   },
+   "buyer-email": [
+    "vergabe@example.org"
+   ],
+   "title-lot": {
+    "deu": [
+     "Phishing Plattform"
+    ]
+   },
+   "description-proc": {
+    "deu": "Mit der vorliegenden Ausschreibung soll ein Rahmenvertrag für die direkte Beschaffung von Software sowie Service-Level (Betriebs-, Wartungs- und Supportleistungen) vergeben werden. Gegenstand der Beschaffung ist eine Softwarelösung inkl. Service-Level ausschliesslich zur Durchführung und Verwaltung von Phishing-Simulationen sowie zur Meldung und Analyse verdächtiger E-Mails. Die Lösung soll eine a"
+   }
+  },
+  "at_licitacion": {
+   "contract-duration-start-date-lot": [
+    "2026-11-01+02:00"
+   ],
+   "notice-type": "cn-standard",
+   "publication-number": "515514-2026",
+   "procedure-identifier": "e8f69dc7-b069-49c4-b443-3e8f9e3a9ac9",
+   "buyer-country-sub": [
+    "AT130"
+   ],
+   "total-value": 945982.05,
+   "document-url-lot": [
+    "https://gv.vergabeportal.at/Detail/250703"
+   ],
+   "publication-date": "2026-07-24+02:00",
+   "estimated-value-proc": "945982.05",
+   "links": {
+    "pdf": {
+     "DEU": "https://ted.europa.eu/de/notice/515514-2026/pdf",
+     "ENG": "https://ted.europa.eu/en/notice/515514-2026/pdf"
+    },
+    "html": {
+     "DEU": "https://ted.europa.eu/de/notice/-/detail/515514-2026",
+     "ENG": "https://ted.europa.eu/en/notice/-/detail/515514-2026"
+    }
+   },
+   "identifier-lot": [
+    "LOT-6867"
+   ],
+   "contract-duration-end-date-lot": [
+    "2027-12-31+02:00"
+   ],
+   "buyer-city": {
+    "mul": [
+     "Wien"
+    ]
+   },
+   "buyer-email": [
+    "vergabe@example.org"
+   ],
+   "notice-identifier": "15369960-cb31-4216-95b9-c7b7a98d0089",
+   "deadline-receipt-request": [
+    "2026-09-10T12:00:00+02:00"
+   ],
+   "title-proc": {
+    "deu": "Österreichische Energieagentur / Kampagnenbetreuung EMW"
+   },
+   "dispatch-date": "2026-07-23+02:00",
+   "total-value-cur": [
+    "EUR"
+   ],
+   "buyer-legal-type": [
+    "body-pl-cga"
+   ],
+   "estimated-value-cur-proc": "EUR",
+   "buyer-country": [
+    "AUT"
+   ],
+   "description-lot": {
+    "deu": [
+     "klimaaktiv mobil ist die Initiative für Aktive Mobilität und Mobilitätsmanagement des BMIMI. Seit 2004 begleitet und unterstützt klimaaktiv mobil Städte, Gemeinden und Regionen, Unternehmen, Bildungseinrichtungen, Tourismus- und Freizeitakteur:innen sowie Bürger:innen dabei, Mobilität nachhaltig, effizient und zukunftsfähig zu gestalten. Die Europäische Mobilitätswoche (EMW) ist eine Kampagne der "
+    ]
+   },
+   "procedure-type": "open",
+   "classification-cpv": [
+    "79416000",
+    "79340000",
+    "79952000",
+    "79341400",
+    "72400000",
+    "79416000",
+    "79340000",
+    "79952000",
+    "79341400",
+    "72400000"
+   ],
+   "contract-nature": [
+    "services",
+    "services"
+   ],
+   "buyer-name": {
+    "deu": [
+     "Österreichische Energieagentur - Austrian Energy Agency"
+    ]
+   },
+   "buyer-internet-address": [
+    "https://www.energyagency.at/"
+   ],
+   "notice-title": {
+    "nld": "Oostenrijk – Public relationsdiensten – Österreichische Energieagentur / Kampagnenbetreuung EMW",
+    "fra": "Autriche – Services de relations publiques – Österreichische Energieagentur / Kampagnenbetreuung EMW",
+    "deu": "Österreich – Öffentlichkeitsarbeit – Österreichische Energieagentur / Kampagnenbetreuung EMW",
+    "eng": "Austria – Public relations services – Österreichische Energieagentur / Kampagnenbetreuung EMW"
+   },
+   "title-lot": {
+    "deu": [
+     "Österreichische Energieagentur / Rahmenvereinbarung \"Kampagnenbetreuung zur Umsetzung der EMW in Österreich\""
+    ]
+   },
+   "description-proc": {
+    "deu": "Rahmenvereinbarung \"Kampagnenbetreuung zur Umsetzung der EMW in Österreich\""
+   },
+   "internal-identifier-proc": "kam_RV_EMW"
+  },
+  "at_anulada": {
+   "contract-duration-start-date-lot": [
+    "2026-06-19+01:00"
+   ],
+   "notice-type": "can-standard",
+   "publication-number": "179962-2026",
+   "procedure-identifier": "5903dc0c-221f-489b-b695-2210103ad099",
+   "buyer-country-sub": [
+    "AT130"
+   ],
+   "winner-selection-status": [
+    "clos-nw"
+   ],
+   "publication-date": "2026-03-16+01:00",
+   "received-submissions-type-code": [
+    "tenders"
+   ],
+   "links": {
+    "pdf": {
+     "DEU": "https://ted.europa.eu/de/notice/179962-2026/pdf",
+     "ENG": "https://ted.europa.eu/en/notice/179962-2026/pdf"
+    },
+    "html": {
+     "DEU": "https://ted.europa.eu/de/notice/-/detail/179962-2026",
+     "ENG": "https://ted.europa.eu/en/notice/-/detail/179962-2026"
+    }
+   },
+   "identifier-lot": [
+    "LOT-5727"
+   ],
+   "contract-duration-end-date-lot": [
+    "2032-06-18+01:00"
+   ],
+   "buyer-city": {
+    "mul": [
+     "Wien"
+    ]
+   },
+   "buyer-email": [
+    "vergabe@example.org"
+   ],
+   "notice-identifier": "b7f21de1-092f-4180-bc9b-49a30aa4d7dc",
+   "title-proc": {
+    "deu": "Bildungsanbieter"
+   },
+   "dispatch-date": "2026-03-13+01:00",
+   "buyer-legal-type": [
+    "body-pl"
+   ],
+   "buyer-country": [
+    "AUT"
+   ],
+   "received-submissions-type-val": [
+    "7"
+   ],
+   "description-lot": {
+    "deu": [
+     "Bildungsanbieter"
+    ]
+   },
+   "procedure-type": "neg-w-call",
+   "classification-cpv": [
+    "80522000",
+    "80522000"
+   ],
+   "contract-nature": [
+    "services",
+    "services"
+   ],
+   "buyer-name": {
+    "deu": [
+     "Autobahnen- und Schnellstraßen- Finanzierungs-Aktiengesellschaft"
+    ]
+   },
+   "buyer-internet-address": [
+    "https://www.asfinag.at"
+   ],
+   "notice-title": {
+    "nld": "Oostenrijk – Opleidingsseminars – Bildungsanbieter",
+    "fra": "Autriche – Séminaires de formation – Bildungsanbieter",
+    "deu": "Österreich – Schulungsseminare – Bildungsanbieter",
+    "eng": "Austria – Training seminars – Bildungsanbieter"
+   },
+   "title-lot": {
+    "deu": [
+     "Bildungsanbieter"
+    ]
+   },
+   "description-proc": {
+    "deu": "Bildungsanbieter"
+   },
+   "internal-identifier-proc": "146620"
+  }
+ }
+}
