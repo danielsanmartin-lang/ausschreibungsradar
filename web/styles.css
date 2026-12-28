@@ -981,6 +981,7 @@ textarea {
 .lista + .grupo-titulo { margin-top: var(--e-5); }
 
 .contador { color: var(--texto-sec); font-size: var(--txt-sm); margin: 0 0 var(--e-2); }
+.contador .quitar-filtros { padding: 0; }
 .vacio { color: var(--texto-sec); text-align: center; padding: 56px 0; }
 
 /* Aviso de que la consulta está en marcha. Ocupa el mismo sitio que .vacio para que la
@@ -1403,6 +1404,7 @@ summary.apartado-titulo { cursor: pointer; }
 
 .fila-empresa .cifras { display: flex; align-items: center; gap: var(--e-5); font-variant-numeric: tabular-nums; color: var(--texto-sec); font-size: var(--txt-sm); }
 .fila-empresa .cifras b { font-weight: 600; color: var(--texto); }
+.fila-empresa .conocida-por { margin-top: 2px; color: var(--texto-sec); font-size: var(--txt-sm); }
 /* --- Fichas de organismo y competidor -------------------------------------------- */
 
 .detalle-barra {
@@ -1849,20 +1851,6 @@ summary.apartado-titulo { cursor: pointer; }
 .consejos ul { margin: 0; padding-left: 1.4em; }
 .consejos li { margin: 3px 0; }
 .consejos b { color: var(--texto); }
-
-/* La lista nueva del equipo, cuando espera a que decidas. Encima de todo y con el borde
-   del acento: es lo único de la pestaña que pide algo. */
-.aviso-equipo {
-  margin-bottom: var(--e-4);
-  padding: var(--e-4);
-  background: var(--acento-tenue);
-  border-radius: var(--radio-xl);
-  box-shadow: 0 0 0 1.5px var(--acento-borde);
-  font-size: var(--txt-md);
-}
-.aviso-equipo p { margin: 0 0 var(--e-3); }
-.aviso-equipo .botones { display: flex; gap: var(--e-3); flex-wrap: wrap; }
-.aviso-equipo .resultado { margin-top: var(--e-3); color: var(--texto-sec); }
 
 /* Cada perfil, una tarjeta de ajustes como las de Zepo Desk. */
 .perfil-caja {

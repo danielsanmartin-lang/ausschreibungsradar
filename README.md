@@ -79,7 +79,8 @@ Neuem.
 | Datenbank und Cache | `data/` | `~/Library/Application Support/Ausschreibungsradar/data/` |
 | Deine Suchbegriffe | `config/suchprofile.json` | `~/Library/Application Support/Ausschreibungsradar/config/suchprofile.json` |
 
-Beides wird nie versioniert und von keinem Update überschrieben. Eine Datenbank der
+Beides wird nie versioniert und von keinem Update überschrieben. Bringt eine Version neue
+Suchbegriffe des Teams mit, kommen sie zu deinen dazu; deine bleiben. Eine Datenbank der
 Version 1.0.0 öffnet diese Version direkt; Bearbeitungsstände und Notizen bleiben
 erhalten.
 
@@ -95,8 +96,8 @@ defaults delete app.zepo.ausschreibungsradar carpetaProyecto
 
 Die App aktualisiert sich selbst. Bei jedem Öffnen fragt sie GitHub nach dem neuesten
 veröffentlichten Release. Ist es neuer, lädt sie es, prüft es, startet neu und zeigt, was
-sich geändert hat. Datenbank, Bearbeitungsstände, Notizen und Suchbegriffe bleiben
-unberührt.
+sich geändert hat. Datenbank, Bearbeitungsstände, Notizen und deine eigenen Suchbegriffe
+bleiben erhalten.
 
 - **App in „Programme“:** Sie lädt die App, die am Release hängt, vergleicht sie mit dem
   SHA-256 von GitHub und tauscht sich beim Neustart aus. Darf dein Benutzer dort nicht
@@ -166,7 +167,9 @@ kommt nur noch Neues dazu. Vier Dinge sind anders als bei den deutschen Daten:
 - **Posteingang:** was zu deinen Suchprofilen passt, eine Karte je Vorgang. Jede Karte
   sagt, warum sie da ist und aus welchem Land sie kommt; „Land“ zeigt nur eines davon.
   „Beobachten“, „Abgegeben“ und „Verwerfen“ gelten für den ganzen Vorgang, also auch für
-  spätere Korrekturen und den Zuschlag.
+  spätere Korrekturen und den Zuschlag. Was wahrscheinlich nur zufällig passt, etwa die
+  Schulung zu einem neuen Krankenhaussystem, steht zugeklappt am Ende unter „Fragliche
+  Passung“. Es zählt überall mit, und im Excel hat es ein eigenes Blatt.
 - **Überblick:** was seit dem letzten Abruf, der letzten Woche oder dem letzten Monat neu
   ist.
 - **Weitere Ausschreibungen:** alles, was nicht zu deinen Profilen passt, nach Themen
@@ -178,7 +181,8 @@ kommt nur noch Neues dazu. Vier Dinge sind anders als bei den deutschen Daten:
   Ausschreibung. Ist das Enddatum errechnet, steht „geschätzt“ oder „ungefähr“ dabei.
 - **Auftragnehmer** und **Vergabestellen:** Ranglisten mit einem Profil je Unternehmen und
   Stelle, Favoriten und Partnern. `GmbH`, `GmbH & Co. KG`, `ARGE` und andere
-  Schreibweisen einer Firma zählen zusammen.
+  Schreibweisen einer Firma zählen zusammen. Tritt sie auch unter einem anderen Namen auf,
+  steht „auch bekannt als“ dabei, und die Suche findet sie unter jedem ihrer Namen.
 - **Auswertung:** Auftragswerte, Preisabschläge, Zahl der Angebote, Fristen und Laufzeiten,
   für alle Länder oder eines davon, dazu der Vergleich der Länder und eine Karte der
   deutschen Bundesländer. Jede Zahl lässt sich anklicken und zeigt ihre
@@ -315,7 +319,7 @@ veröffentlicht ist, installiert es sich bei allen beim nächsten Öffnen.
    anlegen. Ohne ZIP können sich die Apps in „Programme“ nicht aktualisieren:
 
    ```bash
-   gh release create v2.18.0 "Ausschreibungsradar 2.18.0.zip" --title "v2.18.0 – …" --notes-file notizen.md
+   gh release create v2.19.0 "Ausschreibungsradar 2.19.0.zip" --title "v2.19.0 – …" --notes-file notizen.md
    ```
 
 Die Release-Notes erscheinen nach dem Update in der App, also auf Deutsch und für die

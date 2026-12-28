@@ -1013,10 +1013,11 @@ async function cargarLista(reset = true) {
 
   let d;
   try {
-    const r = await fetch('/api/bandeja?' + query({ limite: POR_PAGINA, offset }));
+    const r = await fetch('/api/bandeja?' + query({ limite: POR_PAGINA, offset, dudosas: 'aparte' }));
     d = await r.json();
   } catch {
     if (carga ? carga.terminar() : pasadas.get('lista') === pasada) {
+      if (carga) cerrarDudosas();
       $('contador').textContent = 'Die Liste konnte nicht geladen werden.';
     }
     return;
@@ -1028,11 +1029,13 @@ async function cargarLista(reset = true) {
   if (d.error) {
     $('contador').textContent = d.error;
     $('mas').hidden = true;
+    cerrarDudosas();
     return;
   }
 
   ultimoTotal = d.total;
   ultimoTotalSinFiltros = d.total_sin_filtros;
+  dudosasTotal = d.dudosas_total;
   const frag = document.createDocumentFragment();
   for (const it of d.items) frag.appendChild(tarjeta(it));
   $('lista').appendChild(frag);
@@ -1068,8 +1071,11 @@ async function cargarLista(reset = true) {
     fa.hidden = true;
   }
 
-  $('vacio').hidden = d.total !== 0;
-  if (d.total === 0) {
+  const enLista = d.total - d.dudosas_total;
+  $('vacio').hidden = enLista !== 0;
+  if (enLista === 0 && d.total) {
+    $('vacio').textContent = 'Nichts mit klarer Passung. Was sonst gefunden wurde, steht darunter.';
+  } else if (d.total === 0) {
     $('vacio').textContent = activos.length
       ? 'Nichts mit diesen Filtern.'
       : 'Noch keine Treffer. Unter „Suchbegriffe“ kannst du sofort einen Abruf starten.';
@@ -1087,8 +1093,86 @@ async function cargarLista(reset = true) {
     }
   }
   offset += d.items.length;
-  $('mas').hidden = offset >= d.total;
+  $('mas').hidden = offset >= enLista;
+  if (reset) prepararDudosas(enLista === 0);
   const qs = query();
   $('exportar').href = '/api/export.csv?' + qs;
   $('exportar-excel').href = '/api/bandeja.xlsx?' + qs;
+}
+
+// --- «Fragliche Passung» -------------------------------------------------------
+//
+// Lo que entró seguramente de rebote —la formación del programa que se compra— va plegado
+// al final de la Bandeja, con los mismos filtros y el mismo orden. Qué es dudoso lo decide
+// el servidor (`matching._es_dudosa`); aquí solo se pide al abrirlo.
+
+// Si se ha abierto a mano, sigue abierto al cambiar de filtro.
+let dudosasAbiertas = false;
+let dudosasPedidas = false;
+let cargandoDudosas = false;
+
+function vaciarDudosas() {
+  // Lo que estuviera llegando era de los filtros de antes.
+  pasadas.set('lista-dudosas', (pasadas.get('lista-dudosas') || 0) + 1);
+  $('lista-dudosas').textContent = '';
+  $('lista-dudosas').removeAttribute('aria-busy');
+  $('dudosas-mas').hidden = true;
+  dudosasOffset = 0;
+  dudosasPedidas = false;
+}
+
+function cerrarDudosas() {
+  dudosasTotal = 0;
+  vaciarDudosas();
+  $('dudosas').hidden = true;
+}
+
+function pintarTituloDudosas() {
+  $('dudosas').hidden = !dudosasTotal;
+  $('dudosas-titulo').textContent = `Fragliche Passung · ${dudosasTotal.toLocaleString(LOC)}`;
+}
+
+// Sin nada en la lista de arriba se abre solo: si no, un contador que dice 3 llevaría a una
+// pantalla vacía.
+function prepararDudosas(listaVacia) {
+  vaciarDudosas();
+  pintarTituloDudosas();
+  $('dudosas').open = dudosasAbiertas || listaVacia;
+  if (dudosasTotal && $('dudosas').open) cargarDudosas();
+}
+
+async function cargarDudosas(reset = true) {
+  if (!reset && cargandoDudosas) return;
+  const carga = reset ? empezarCarga('lista-dudosas', 'Wird geladen …', { tipo: 'lista' }) : null;
+  const pasada = pasadas.get('lista-dudosas');
+  if (reset) {
+    dudosasOffset = 0;
+    dudosasPedidas = true;
+  } else cargandoDudosas = true;
+
+  let d;
+  try {
+    const r = await fetch('/api/bandeja?' +
+      query({ limite: POR_PAGINA, offset: dudosasOffset, dudosas: 'solo' }));
+    d = await r.json();
+  } catch {
+    d = { error: 'Diese Treffer konnten nicht geladen werden.' };
+  } finally {
+    if (!reset) cargandoDudosas = false;
+  }
+  if (carga ? !carga.terminar() : pasadas.get('lista-dudosas') !== pasada) return;
+  if (d.error) {
+    if (reset) $('lista-dudosas').appendChild(crear('p', 'vacio', d.error));
+    return;
+  }
+  for (const it of d.items) $('lista-dudosas').appendChild(tarjeta(it));
+  dudosasOffset += d.items.length;
+  $('dudosas-mas').hidden = dudosasOffset >= d.total;
+}
+
+function verDudosas() {
+  dudosasAbiertas = true;
+  $('dudosas').open = true;
+  if (!dudosasPedidas) cargarDudosas();
+  $('dudosas').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }

@@ -1,4 +1,4 @@
-"""Los términos de búsqueda del equipo: los mismos para todos, sin pisar a nadie.
+"""Los términos de búsqueda del equipo: los nuevos llegan a todos, sin borrar los de nadie.
 
 Cada uno tenía los suyos. La app se repartía con `suchprofile.beispiel.json`, una plantilla
 genérica que apenas encuentra nada, y lo que llevaba meses de afinar —las raíces, las
@@ -6,33 +6,29 @@ erratas de los pliegos— había que mandarlo aparte y copiarlo a mano en una
 carpeta escondida. Y cada cambio posterior, otra vez.
 
 Ahora puede haber una lista del equipo, `config/suchprofile.team.json`, que se versiona y
-viaja dentro de la app en cada versión. No se distribuye por defecto: si no está, aquí no
-pasa nada y cada uno sigue con la suya. Quien la mantiene la publica con
+viaja dentro de la app en cada versión. Quien la mantiene la publica con
 `python3 radar.py compartir-perfiles`, que copia la suya, y la siguiente versión se la
-lleva a todos. En la app de cada compañero:
+lleva a todos. En la app de cada compañero, sin que tenga que hacer nada:
 
 - **Si no ha tocado sus términos** —sigue con la plantilla, o con la última lista del
-  equipo que recibió—, se le cambian solos por la nueva. No hay nada suyo que perder.
-- **Si los ha tocado**, no se sobrescriben: la pestaña «Términos de búsqueda» le avisa
-  de que hay una lista nueva del equipo, le deja ver qué cambiaría y elegir entre
-  usarla o quedarse con la suya. Lo que decida vale hasta la siguiente lista.
+  equipo que recibió—, se le cambian por la nueva. No hay nada suyo que perder.
+- **Si los ha tocado**, se le añade lo que la lista trae de nuevo, se le retira lo que el
+  equipo ha retirado y lo suyo se queda como lo dejó. Antes se le preguntaba en la pestaña de términos, y quien no pasaba por allí
+  seguía buscando con los viejos sin saberlo.
+
+«De nuevo» se mide contra la última lista que recibió, y para eso se guarda una copia
+(`NOMBRE_BASE`). Un término que el equipo ya tenía entonces y que él no tiene lo ha quitado
+él: devolvérselo en cada versión sería no dejarle quitar nada. Sus filtros —importe mínimo,
+Bundesland, fuentes, si el perfil está activo— tampoco se tocan.
 
 Solo recibe una app empaquetada (ver `rutas.empaquetada`). Una copia de trabajo del
 repositorio es la de quien mantiene la lista: ahí `suchprofile.json` es el original y
 `suchprofile.team.json` la copia publicada, y recibirla sería pedirle que adoptara su
 propia lista de hace una versión.
-
-Para saber si alguien ha tocado sus términos se guardan dos huellas: la de la última
-lista del equipo que se le aplicó o que decidió no usar (`equipo`, para no volver a
-preguntar por la misma) y la de la última que de verdad se escribió en su fichero
-(`aplicado`). Si su fichero sigue teniendo esa segunda huella, no lo ha cambiado desde
-entonces. Quedarse con los suyos NO la toca: si la apuntara, la siguiente lista del
-equipo le pisaría sin preguntar los términos que acaba de decidir conservar.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 from pathlib import Path
@@ -41,17 +37,20 @@ from . import rutas
 
 log = logging.getLogger(__name__)
 
-# Dónde se apunta lo último aplicado o descartado. Junto a `suchprofile.json`, en los datos
-# de cada uno: es estado de esa persona, no del programa.
-NOMBRE_ESTADO = "suchprofile.team.status.json"
+# La última lista del equipo que recibió cada uno. Junto a `suchprofile.json`, en sus datos.
+NOMBRE_BASE = "suchprofile.team.zuletzt.json"
+
+# Con lo que empezó todo el mundo hasta la 2.18.0, que no llevaba lista del equipo: quien
+# todavía no ha recibido ninguna partió de aquí.
+PLANTILLA_DE_PARTIDA = Path(__file__).with_name("plantilla-2.18.0.json")
+
+# Lo que se añade a quien ha cambiado los suyos. El resto de campos son filtros suyos.
+LISTAS = ("terminos_fuertes", "terminos_debiles", "contexto_requerido", "excluir",
+          "terminos_consulta", "cpv_prefijos")
 
 CREADO = "creado"            # no tenía términos y se le han puesto los del equipo
-ACTUALIZADO = "actualizado"  # no los había tocado y se le han cambiado solos
-PENDIENTE = "pendiente"      # los ha tocado: decide él desde la pestaña de términos
-
-
-def _huella(texto: str) -> str:
-    return hashlib.sha256(texto.encode("utf-8")).hexdigest()[:16]
+ACTUALIZADO = "actualizado"  # no los había tocado y se le han cambiado por los nuevos
+FUNDIDO = "fundido"          # los había tocado y se le han añadido los nuevos
 
 
 def _perfiles_de(datos) -> list:
@@ -64,31 +63,75 @@ def _perfiles_de(datos) -> list:
     return documento_interno(datos)["perfiles"]
 
 
+def _iguales(terminos) -> set[str]:
+    # Sin quitar espacios: «bsi » y «bsi» son términos distintos (ver `avisos_perfiles`).
+    return {str(t).casefold() for t in terminos or ()}
+
+
+def _el_suyo(partida: dict, propios: list[dict], ocupados: set[str]) -> dict | None:
+    """El perfil que salió de `partida` y al que su dueño le ha cambiado el nombre."""
+    antes = _iguales(partida.get("terminos_fuertes"))
+    for perfil in propios:
+        comunes = antes & _iguales(perfil.get("terminos_fuertes"))
+        if perfil.get("nombre") not in ocupados and len(comunes) * 2 > len(antes):
+            return perfil
+    return None
+
+
+def fundir(propios: list[dict], equipo: list[dict], partida: list[dict]) -> list[dict]:
+    """Los perfiles de alguien con lo que ha cambiado de `partida` a `equipo`."""
+    salida = [dict(p) for p in propios]
+    por_nombre = {p.get("nombre"): p for p in salida}
+    de_partida = {p["nombre"]: p for p in partida}
+    ocupados = {*de_partida, *(p["nombre"] for p in equipo)}
+    for nuevo in equipo:
+        antes = de_partida.get(nuevo["nombre"])
+        suyo = por_nombre.get(nuevo["nombre"])
+        if suyo is None and antes is not None:
+            suyo = _el_suyo(antes, salida, ocupados)
+        if suyo is None:
+            if antes is None:
+                salida.append(dict(nuevo))
+            continue                        # si el equipo ya lo tenía, es que lo borró él
+        for campo in LISTAS:
+            tenia = _iguales((antes or {}).get(campo))
+            retirados = tenia - _iguales(nuevo.get(campo))
+            quedan = [t for t in suyo.get(campo) or () if str(t).casefold() not in retirados]
+            conocidos = tenia | _iguales(quedan)
+            suyo[campo] = quedan + [t for t in nuevo.get(campo) or ()
+                                    if str(t).casefold() not in conocidos]
+    return salida
+
+
 class Sincronizador:
     """Las rutas de una instalación. Los tests crean uno con carpetas temporales."""
 
     def __init__(self, perfiles: Path | None = None, equipo: Path | None = None,
-                 plantilla: Path | None = None, recibe: bool | None = None):
+                 plantilla: Path | None = None, recibe: bool | None = None,
+                 partida: Path | None = None):
         self.perfiles = Path(perfiles or rutas.PERFILES)
         self.equipo = Path(equipo or rutas.PERFILES_EQUIPO)
         self.plantilla = Path(plantilla or rutas.PERFILES_PLANTILLA)
-        self.estado_ruta = self.perfiles.parent / NOMBRE_ESTADO
+        self.partida = Path(partida or PLANTILLA_DE_PARTIDA)
+        self.base = self.perfiles.parent / NOMBRE_BASE
         self.recibe = rutas.empaquetada() if recibe is None else recibe
 
     # --- lectura ------------------------------------------------------------
 
-    def _texto_equipo(self) -> str | None:
-        if not self.recibe or not self.equipo.exists():
-            return None
+    @staticmethod
+    def _leer(ruta: Path) -> str | None:
         try:
-            texto = self.equipo.read_text(encoding="utf-8")
-        except OSError:
+            return ruta.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
             return None
-        return texto if self._valida(texto) else None
+
+    def _texto_equipo(self) -> str | None:
+        texto = self._leer(self.equipo) if self.recibe else None
+        return texto if texto is not None and self._valida(texto) else None
 
     @staticmethod
     def _valida(texto: str) -> bool:
-        """Una lista del equipo rota no se aplica: se deja a cada uno con la suya."""
+        """Una lista rota no se aplica: se deja a cada uno con la suya."""
         from .matching import validar_perfiles
 
         try:
@@ -99,87 +142,57 @@ class Sincronizador:
             return False
         return True
 
-    def _estado(self) -> dict:
+    def _fundida(self, propio: str, equipo: str) -> str | None:
+        """Sus términos con los nuevos del equipo, listos para escribir en su fichero."""
+        from .matching import documento_externo, documento_interno
+
+        partida = self._leer(self.base) or self._leer(self.partida)
         try:
-            return json.loads(self.estado_ruta.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-
-    def _sin_tocar(self, propio: str, estado: dict) -> bool:
-        if estado.get("aplicado") == _huella(propio):
-            return True
-        try:
-            return propio == self.plantilla.read_text(encoding="utf-8")
-        except OSError:
-            return False
-
-    def situacion(self) -> str | None:
-        """Qué haría `sincronizar()` ahora, sin escribir nada."""
-        equipo = self._texto_equipo()
-        if equipo is None:
+            suyo = documento_interno(json.loads(propio))
+            perfiles = fundir(suyo["perfiles"], _perfiles_de(json.loads(equipo)),
+                              _perfiles_de(json.loads(partida)) if partida else [])
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            log.warning("Die neuen Suchbegriffe des Teams konnten nicht ergänzt werden: %s", exc)
             return None
-        estado = self._estado()
-        if estado.get("equipo") == _huella(equipo):
-            return None
-        if not self.perfiles.exists():
-            return CREADO
-        propio = self.perfiles.read_text(encoding="utf-8")
-        if propio == equipo:
-            return None
-        return ACTUALIZADO if self._sin_tocar(propio, estado) else PENDIENTE
-
-    def perfiles_del_equipo(self) -> list[dict] | None:
-        equipo = self._texto_equipo()
-        if equipo is None:
-            return None
-        return _perfiles_de(json.loads(equipo))
+        texto = json.dumps(documento_externo(perfiles, suyo.get("_ayuda")),
+                           ensure_ascii=False, indent=2) + "\n"
+        return texto if self._valida(texto) else None
 
     # --- escritura ----------------------------------------------------------
 
-    def _apuntar(self, equipo: str, *, aplicado: bool) -> None:
-        estado = self._estado()
-        estado["equipo"] = _huella(equipo)
-        if aplicado:
-            estado["aplicado"] = _huella(equipo)
-        self.estado_ruta.parent.mkdir(parents=True, exist_ok=True)
-        self.estado_ruta.write_text(json.dumps(estado) + "\n", encoding="utf-8")
-
-    def aplicar(self) -> bool:
-        """Pone la lista del equipo en `suchprofile.json`, con copia de la anterior."""
-        equipo = self._texto_equipo()
-        if equipo is None:
-            return False
-        self.perfiles.parent.mkdir(parents=True, exist_ok=True)
-        if self.perfiles.exists():
-            # La misma copia que deja «Guardar» en la pestaña de términos: si alguien se
-            # arrepiente, sus términos de antes están al lado.
-            (self.perfiles.parent / "suchprofile.vorherige.json").write_text(
-                self.perfiles.read_text(encoding="utf-8"), encoding="utf-8")
-        temporal = self.perfiles.with_suffix(".json.tmp")
-        temporal.write_text(equipo, encoding="utf-8")
-        temporal.replace(self.perfiles)
-        self._apuntar(equipo, aplicado=True)
-        return True
-
-    def descartar(self) -> bool:
-        """Se queda con los suyos: no se vuelve a preguntar hasta la próxima lista."""
-        equipo = self._texto_equipo()
-        if equipo is None or not self.perfiles.exists():
-            return False
-        self._apuntar(equipo, aplicado=False)
-        return True
+    @staticmethod
+    def _escribir(ruta: Path, texto: str) -> None:
+        # A un temporal y se mueve: si falla a medias, el fichero bueno sigue.
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        temporal = ruta.with_suffix(".json.tmp")
+        temporal.write_text(texto, encoding="utf-8")
+        temporal.replace(ruta)
 
     def sincronizar(self) -> str | None:
-        """Aplica la lista del equipo si no pisa nada. Devuelve qué ha pasado.
-
-        `PENDIENTE` no escribe: es la pestaña de términos la que pregunta.
-        """
-        que = self.situacion()
-        if que in (CREADO, ACTUALIZADO) and self.aplicar():
-            log.info("Suchbegriffe mit der Liste des Teams %s.",
-                     "angelegt" if que == CREADO else "aktualisiert")
-            return que
-        return que if que == PENDIENTE else None
+        """Lleva la lista del equipo a los términos de esta persona. Devuelve qué ha hecho."""
+        equipo = self._texto_equipo()
+        if equipo is None or self._leer(self.base) == equipo:
+            return None
+        if not self.perfiles.exists():
+            que, texto = CREADO, equipo
+        else:
+            propio = self.perfiles.read_text(encoding="utf-8")
+            if propio in (self._leer(self.base), self._leer(self.partida),
+                          self._leer(self.plantilla)):
+                que, texto = ACTUALIZADO, equipo
+            else:
+                que, texto = FUNDIDO, self._fundida(propio, equipo)
+            if texto is None:
+                return None
+            # La misma copia que deja «Guardar» en la pestaña de términos: si alguien se
+            # arrepiente, sus términos de antes están al lado.
+            self._escribir(self.perfiles.parent / "suchprofile.vorherige.json", propio)
+        self._escribir(self.perfiles, texto)
+        # Lo último: si algo falla antes, la próxima vez se vuelve a intentar.
+        self._escribir(self.base, equipo)
+        log.info("Suchbegriffe mit der Liste des Teams %s.",
+                 {CREADO: "angelegt", ACTUALIZADO: "aktualisiert", FUNDIDO: "ergänzt"}[que])
+        return que
 
 
 def compartir(origen: Path | None = None, destino: Path | None = None) -> bool:

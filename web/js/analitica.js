@@ -791,7 +791,7 @@ function pintarAdjudicatarios(d) {
   for (const x of d.empresas.slice(0, 6)) {
     el.appendChild(filaBarra(nombreEmpresa(x.empresa), 100 * x.expedientes / tope,
                              fmtEntero(x.expedientes),
-                             { apilada: true, titulo: x.empresa,
+                             { apilada: true, titulo: empresaConAlias(x),
                                detalle: x.importe ? fmtImporteCorto(x.importe) : '',
                                filas: [{ valor: fmtEntero(x.expedientes), nombre: `${x.expedientes === 1 ? 'Auftrag' : 'Aufträge'} bei ` + (x.organos === 1
                                  ? 'einer Vergabestelle'

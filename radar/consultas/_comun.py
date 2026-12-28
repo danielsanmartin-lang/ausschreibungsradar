@@ -279,6 +279,33 @@ def nombre_de_empresa(variantes) -> str:
                                          sum(c.islower() for c in v), v))
 
 
+def conocida_por(veces: dict[str, int], titulo: str, casa=None) -> str | None:
+    """El otro nombre por el que se la reconoce, o None si basta con el título.
+
+    El título es la razón social más larga, y puede no ser la que todo el mundo usa: Cancom
+    sale como «Kapsch BusinessCom GmbH», que ganó dos contratos de sus 151. Cambiarlo
+    soltaría las estrellas y los partners, que se guardan por él, así que se enseña al lado.
+
+    `veces`: cuántos anuncios lleva cada razón social. `casa(nombre)`: buscando, si ese
+    nombre es de los buscados; si el título no lo es, se devuelve el que sí, para que se
+    entienda por qué ha salido.
+    """
+    if casa and not casa(titulo):
+        candidatas = [v for v in veces if casa(v)]
+        return max(candidatas, key=lambda v: (veces[v], v), default=None)
+    por_clave: dict[str, dict[str, int]] = {}
+    for nombre, n in veces.items():
+        clave = normalizar_empresa(nombre)
+        if clave and not _es_ute(nombre):
+            por_clave.setdefault(clave, {})[nombre] = n
+    if not por_clave:
+        return None
+    clave = max(por_clave, key=lambda c: (sum(por_clave[c].values()), c))
+    if clave == normalizar_empresa(titulo):
+        return None
+    return max(por_clave[clave], key=lambda v: (por_clave[clave][v], v))
+
+
 # --- Partners ---------------------------------------------------------------------
 #
 # Se reconocen por la razón social normalizada, como los favoritos, y también dentro de

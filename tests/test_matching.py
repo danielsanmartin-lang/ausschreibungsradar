@@ -7,6 +7,7 @@ medir el filtro sobre los 22.892 anuncios de un mes entero y mirar qué colaba.
 import unittest
 
 from radar import matching
+from radar.model import normalizar
 from radar.matching import (MOTIVO_AMBIGUO, MOTIVO_CONTEXTO, MOTIVO_FUERTE, cargar_perfiles,
                             encaje_de, evaluar, patron, prefijo_cpv)
 
@@ -83,6 +84,58 @@ CASOS = [
      ["64110000"], 900000, "oeffentlichevergabe", "servicio postal"),
     (False, "Lieferung von Microsoft 365 Lizenzen",
      ["48000000"], 300000, "oeffentlichevergabe", "licencias, sin señal de seguridad"),
+    # Estos se publicaron y no entraban en ningún perfil: faltaba esa forma de escribirlo.
+    (True, "Redesign E-Mail Security",
+     ["72000000"], None, "oeffentlichevergabe", "Security en inglés, con espacio"),
+    (True, "Landkreis Northeim - Einführung einer E-Mail-Security-Lösung",
+     ["48000000"], None, "oeffentlichevergabe", "Security en inglés, con guion"),
+    (True, "Verlängerung Trend Micro Softwarekomponenten - Trend AI Email Security",
+     ["48000000"], None, "oeffentlichevergabe", "Email sin guion"),
+    (True, "Ersatzbeschaffung Email Sicherheitssystem",
+     ["48000000"], None, "oeffentlichevergabe", "Email Sicherheit, en dos palabras"),
+    (True, "Lieferung von Mailschutz-Software für Exchange für die Polizei Sachsen",
+     ["48000000"], None, "oeffentlichevergabe", "Mailschutz"),
+    (True, "Zentrales Mailverschlüsselungsgateway",
+     ["48000000"], None, "oeffentlichevergabe", "cifrado de correo en una palabra"),
+    (True, "Verlängerung und Erweiterung Proof Point Lizenzen",
+     ["48000000"], None, "oeffentlichevergabe", "solo la marca, y mal escrita"),
+    (True, "Verlängerung NoSpam Proxy Lizenzen",
+     ["48000000"], None, "oeffentlichevergabe", "solo la marca"),
+    (True, "Digitale Lerninhalte zu den Themen Datenschutz und Informationssicherheit",
+     ["80500000"], None, "oeffentlichevergabe", "formación que no dice Schulung"),
+    (True, "Vergabe von Seminaren und Webinaren für die Themenbereiche Informationssicherheit",
+     ["80500000"], None, "oeffentlichevergabe", "seminarios"),
+    (True, "Awareness tool privacy & security ROC MN",
+     ["80500000"], None, "oeffentlichevergabe", "Awareness Tool, sin guion"),
+    (True, "Schulung zu Deepfakes und CEO-Fraud",
+     ["80500000"], None, "oeffentlichevergabe", "deepfake"),
+    (False, "Awareness-Team für den Bremer Freimarkt",
+     ["79710000"], None, "oeffentlichevergabe", "awareness de fiestas: por eso no va suelto"),
+    (False, "Trainings für Führungskräfte",
+     ["80500000"], None, "oeffentlichevergabe", "formación sin seguridad"),
+    # Y estos entraban sin tener nada que ver: 81 expedientes en dos años.
+    (True, "Sophos SF SW Virtual Email Protection",
+     ["48000000"], None, "oeffentlichevergabe", "Email Protection"),
+    (True, "Schulung der KRITIS-Beauftragten",
+     ["80500000"], None, "oeffentlichevergabe", "la sigla sí es contexto"),
+    (False, "Neubau Feuerwache mit Schulungsräumen, ausgelegt als kritische Infrastruktur",
+     ["71000000"], None, "oeffentlichevergabe", "«kritisch» no es la sigla KRITIS"),
+    (False, "Seminar: Deeskalationstraining und Verhalten in kritischen Situationen",
+     ["80500000"], None, "oeffentlichevergabe", "ídem"),
+    (False, "Instandsetzung Tunnel BiMi & NiHa",
+     ["45000000"], None, "oeffentlichevergabe", "BIMI que es un túnel de Linz"),
+    (False, "Bereitstellung von Jamming- und Spoofing-Daten",
+     ["73000000"], None, "oeffentlichevergabe", "spoofing de satélites"),
+    (True, "Schutz vor Spoofing und Phishing im Mailverkehr",
+     ["48000000"], None, "oeffentlichevergabe", "spoofing del correo"),
+    (False, "Lieferung Elektrobusse inkl. Bediener- und Sicherheitsschulungen gemäß DGUV",
+     ["34100000"], None, "oeffentlichevergabe", "seguridad laboral"),
+    (True, "Bereitstellung eines LMS inkl. E-Trainings zur Informationssicherheit",
+     ["80500000"], None, "oeffentlichevergabe", "E-Training"),
+    (False, "Neubau Ausbildungszentrum mit technischen Trainingsräumen nach BSI-Richtlinien",
+     ["71000000"], None, "oeffentlichevergabe", "«training» suelto traía obras"),
+    (False, "Sicherheitstraining nach HEAT (Hostile Environment Awareness Training)",
+     ["80550000"], None, "oeffentlichevergabe", "awareness de zonas de guerra"),
     (False, "Sozialpädagogische Familienhilfe SPF im Landkreis",
      ["85311300"], 600000, "oeffentlichevergabe", "SPF que no es el del correo"),
     (False, "Prävention von Cybermobbing an Schulen",
@@ -194,6 +247,14 @@ class TestMatching(unittest.TestCase):
         # Y no debe colarse una familia distinta.
         self.assertFalse("80533100".startswith(prefijo_cpv("72500000")))
 
+    def test_la_criba_no_descarta_ningun_termino(self):
+        """Quita los que llevan otro dentro, y tiene que seguir dejando pasar todos."""
+        for p in self.perfiles:
+            p.preparar()
+            for termino in p.terminos_fuertes + p.terminos_debiles:
+                with self.subTest(perfil=p.nombre, termino=termino):
+                    self.assertTrue(p._criba.search(normalizar(f"RV {termino} 2027")))
+
     def test_perfiles_bien_formados(self):
         for p in self.perfiles:
             with self.subTest(perfil=p.nombre):
@@ -225,6 +286,15 @@ class TestEncaje(unittest.TestCase):
     def test_dudoso_si_solo_hay_terminos_ambiguos(self):
         self.assertEqual(encaje_de("Durchführung von Schulungen in der Landwirtschaft",
                                    self.AMBIGUO), "dudoso")
+
+    def test_awareness_en_el_titulo_no_es_dudoso(self):
+        """Dos contratos de «Awareness-Maßnahme» quedaban fuera de la lista de llamadas de
+        Vertragsenden: la seguridad solo se nombraba en la descripción."""
+        motivo = (MOTIVO_AMBIGUO + '"awareness", "schulung" · ' + MOTIVO_CONTEXTO
+                  + '"informationssicherheit"')
+        self.assertEqual(encaje_de("EU-weite Ausschreibung einer Rahmenvereinbarung für eine "
+                                   "Awareness-Maßnahme", motivo), "posible")
+        self.assertEqual(encaje_de("Schulungen für die Landwirtschaft", motivo), "dudoso")
 
     def test_solo_cuenta_el_principio_del_titulo(self):
         largo = "Hausnotrufdienst für ältere Menschen. " + "Umfang. " * 30

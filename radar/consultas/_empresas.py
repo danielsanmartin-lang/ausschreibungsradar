@@ -7,8 +7,9 @@ from __future__ import annotations
 import sqlite3
 
 from .. import categorias, db
-from ._comun import (_GRUPO, _entrada_expedientes, _normalizar_busqueda, Ambito, empresas_en,
-                     nombre_de_empresa, normalizar_empresa)
+from ._comun import (_GRUPO, _entrada_expedientes, _normalizar_busqueda, _palabras_empresa,
+                     Ambito, conocida_por, empresas_en, nombre_de_empresa,
+                     normalizar_empresa)
 
 
 # --- Favoritos ----------------------------------------------------------------------
@@ -99,28 +100,81 @@ def _fichas_del_ambito(ambito: Ambito | None) -> tuple[str, list]:
     return f"SELECT lid FROM ({sub})", params
 
 
-def _emparejar_nifs(adjudicatario: str | None, nif_adjudicatario: str | None) -> list[tuple[str, str | None]]:
-    """Devuelve `[(empresa, nif_o_None), ...]` emparejando nombres y NIFs cuando cuadran."""
+# De las fuentes, la única que da los números de varias ganadoras en el mismo orden que sus
+# nombres. Contrastado con los anuncios de una sola ganadora: aquí cuadran 994 pares de
+# 1.019; en TED, 315 de 535. TED manda dos listas y cada una lleva su orden.
+FUENTE_EN_ORDEN = "oeffentlichevergabe"
+
+
+def _emparejar_nifs(adjudicatario: str | None, nif_adjudicatario: str | None,
+                    fuente: str | None = None) -> list[tuple[str, str | None]]:
+    """Devuelve `[(empresa, nif_o_None), ...]`, con el NIF solo si se sabe de quién es."""
     nombres = empresas_en(adjudicatario)
-    if not nombres:
-        return []
-    nifs = empresas_en(nif_adjudicatario) if nif_adjudicatario else []
-    if len(nifs) == len(nombres):
+    nifs = empresas_en(nif_adjudicatario)
+    if len(nifs) == len(nombres) and (
+            len(nombres) == 1 or (fuente or "").startswith(FUENTE_EN_ORDEN)):
         return list(zip(nombres, nifs))
-    if len(nombres) == 1 and len(nifs) == 1:
-        return [(nombres[0], nifs[0])]
     return [(n, None) for n in nombres]
 
 
-def _enlazar_por_nif(filas, claves: dict[str, str | None]):
+def _pares_de(f) -> list[tuple[str, str | None]]:
+    """`_emparejar_nifs` de una fila, que puede no traer el NIF o la fuente."""
+    columnas = f.keys()
+    return _emparejar_nifs(f["adjudicatario"],
+                           f["nif_adjudicatario"] if "nif_adjudicatario" in columnas else None,
+                           f["fuente"] if "fuente" in columnas else None)
+
+
+def _primera_palabra(clave: str) -> str:
+    return _palabras_empresa(clave).split()[0]
+
+
+def _nifs_de_cada_una(filas, claves: dict[str, str | None]) -> dict[str, set[str]]:
+    """Los NIF de cada razón social normalizada, sin los que se han colado de otra empresa.
+
+    Quien publica a veces escribe el de otra: SVA tiene 169 anuncios y uno lleva el de
+    virtual7. Como los NIF juntan empresas, ese uno las sumaba a las dos, y encadenando
+    errores así la primera de «Toda la IT» era una empresa croata con los contratos de
+    Bechtle, Cancom y otras 150. Un NIF es de la que más lo usa. A otra se le cree si es el
+    de la mayoría de sus anuncios —ha cambiado de nombre— o si las dos empiezan igual, como
+    las filiales de Bechtle.
+
+    `claves` memoriza `normalizar_empresa` por nombre y se rellena aquí.
+    """
+    veces: dict[str, dict[str, int]] = {}
+    for f in filas:
+        for nombre, nif in _pares_de(f):
+            if not nif:
+                continue
+            if nombre not in claves:
+                claves[nombre] = normalizar_empresa(nombre)
+            if claves[nombre]:
+                suyos = veces.setdefault(claves[nombre], {})
+                suyos[nif] = suyos.get(nif, 0) + 1
+    total = {clave: sum(suyos.values()) for clave, suyos in veces.items()}
+    duena: dict[str, tuple] = {}
+    for clave, suyos in veces.items():
+        for nif, n in suyos.items():
+            duena[nif] = max(duena.get(nif, (0,)), (n, n / total[clave], clave))
+    return {clave: {nif for nif, n in suyos.items()
+                    if duena[nif][2] == clave or 2 * n > total[clave]
+                    or _primera_palabra(duena[nif][2]) == _primera_palabra(clave)}
+            for clave, suyos in veces.items()}
+
+
+def _enlazar_por_nif(filas, claves: dict[str, str | None],
+                     nifs: dict[str, set[str]] | None = None):
     """Las razones sociales normalizadas que comparten NIF/CIF, unidas: `canonica(clave)`.
 
     Es transitivo: si «A» y «A (marca B)» comparten un NIF, cuentan como una sola empresa
     aunque la mayoría de los anuncios de cada una no traiga NIF. Lo usan el ranking y la
     ficha de la empresa, que si agruparan distinto darían cifras distintas: la ficha solo
     sumaba los anuncios con el NIF y TAISA tenía 353 expedientes en la lista y 8 en ella.
-    `claves` memoriza `normalizar_empresa` por nombre y se rellena aquí.
+    `claves` memoriza `normalizar_empresa` por nombre y se rellena aquí. `nifs`: los de
+    `_nifs_de_cada_una`, si ya se han calculado.
     """
+    if nifs is None:
+        nifs = _nifs_de_cada_una(filas, claves)
     nif_a_clave: dict[str, str] = {}
     clave_a_canonica: dict[str, str] = {}
 
@@ -129,18 +183,8 @@ def _enlazar_por_nif(filas, claves: dict[str, str | None]):
             c = clave_a_canonica[c]
         return c
 
-    for f in filas:
-        nif_raw = f["nif_adjudicatario"] if "nif_adjudicatario" in f.keys() else None
-        if not nif_raw:
-            continue
-        for nombre, nif in _emparejar_nifs(f["adjudicatario"], nif_raw):
-            if not nif:
-                continue
-            if nombre not in claves:
-                claves[nombre] = normalizar_empresa(nombre)
-            c = claves[nombre]
-            if not c:
-                continue
+    for c, suyos in nifs.items():
+        for nif in sorted(suyos):
             prev = nif_a_clave.get(nif)
             if prev is None:
                 nif_a_clave[nif] = c
@@ -153,39 +197,42 @@ def _enlazar_por_nif(filas, claves: dict[str, str | None]):
     return canonica
 
 
-def _ranking_empresas(filas, limite: int | None) -> tuple[list[dict], int]:
+def _ranking_empresas(filas, limite: int | None, casa=None) -> tuple[list[dict], int]:
     """Agrupa por empresa —con sus variantes de razón social y NIF/CIF— y ordena.
 
     Lo comparten la pestaña Adjudicatarios y el bloque «Quién gana» de la Analítica: si
     cada uno agrupara a su manera, la misma empresa saldría con dos cifras distintas.
     Si dos variantes distintas comparten NIF/CIF (`nif_adjudicatario`), se fusionan en la
     misma empresa aunque hayan cambiado de denominación o usen abreviaturas.
+
+    `casa(nombre)`: solo las que tienen alguna razón social que lo cumple. El segundo valor
+    es cuántas hay sin ese filtro.
     """
     claves: dict[str, str | None] = {}
     filas_lista = list(filas)
-    canonica = _enlazar_por_nif(filas_lista, claves)
+    nifs = _nifs_de_cada_una(filas_lista, claves)
+    canonica = _enlazar_por_nif(filas_lista, claves, nifs)
 
     agrupado: dict[str, dict] = {}
     for f in filas_lista:
-        nif_raw = f["nif_adjudicatario"] if "nif_adjudicatario" in f.keys() else None
-        pares = _emparejar_nifs(f["adjudicatario"], nif_raw)
+        ganadoras = empresas_en(f["adjudicatario"])
         # Con varias ganadoras, el contrato cuenta para cada una y el importe se reparte a
         # partes iguales: la fila no dice cuánto se llevó cada cual, y dárselo entero a
         # todas multiplicaría el mercado.
-        importe = (f["importe"] or 0) / len(pares) if pares else 0
+        importe = (f["importe"] or 0) / len(ganadoras) if ganadoras else 0
         g = f["g"] if "g" in f.keys() else None
-        for nombre, nif in pares:
+        for nombre in ganadoras:
             if nombre not in claves:
                 # Memorizado: en toda la IT son decenas de miles de filas y unos pocos
                 # miles de nombres, y cada normalización son veinte expresiones regulares.
                 claves[nombre] = normalizar_empresa(nombre)
-            clave = claves[nombre]
-            if not clave:
+            propia = claves[nombre]
+            if not propia:
                 continue
-            clave = canonica(clave)
+            clave = canonica(propia)
             entrada = agrupado.setdefault(
                 clave, {"empresa": nombre, "contratos": 0, "importe": 0.0,
-                        "organos": set(), "variantes": set(), "nifs": set(), "_importes": {},
+                        "organos": set(), "variantes": {}, "nifs": set(), "_importes": {},
                         "_organo_g": {}}
             )
             if g is None:
@@ -210,24 +257,27 @@ def _ranking_empresas(filas, limite: int | None) -> tuple[list[dict], int]:
                 previo_o = entrada["_organo_g"].get(g)
                 if previo_o is None or orden > previo_o[0]:
                     entrada["_organo_g"][g] = (orden, f["organo"])
-            entrada["variantes"].add(nombre)
-            if nif:
-                entrada["nifs"].add(nif)
+            entrada["variantes"][nombre] = entrada["variantes"].get(nombre, 0) + 1
+            entrada["nifs"] |= nifs.get(propia, set())
 
     salida = []
     for datos in agrupado.values():
+        variantes = datos.pop("variantes")
+        if casa and not any(casa(v) for v in variantes):
+            continue
         # La variante más larga, que suele ser la razón social completa, salvo una UTE.
-        datos["empresa"] = nombre_de_empresa(datos["variantes"])
+        datos["empresa"] = nombre_de_empresa(variantes)
+        datos["conocida_por"] = (conocida_por(variantes, datos["empresa"], casa)
+                                 if len(variantes) > 1 else None)
         organo_g = datos.pop("_organo_g")
         datos["organos"] = len(datos["organos"] | {o for _, o in organo_g.values() if o})
         datos["nifs"] = sorted(datos["nifs"])
         importes = datos.pop("_importes")
         if importes:
             datos["importe"] = sum(importes.values())
-        datos.pop("variantes")
         salida.append(datos)
     salida.sort(key=lambda d: (-d["contratos"], -d["importe"]))
-    return salida[:limite], len(salida)
+    return salida[:limite], len(agrupado)
 
 
 def competencia(con: sqlite3.Connection, *, ambito: Ambito | None = None,
@@ -257,9 +307,10 @@ def adjudicatarios(con: sqlite3.Connection, *, ambito: Ambito | None = None,
 
     La pestaña Organismos tenía buscador y Adjudicatarios no, y el ranking enseña las
     treinta primeras: una empresa con dos contratos no había forma de encontrarla. Se
-    busca sin acentos ni mayúsculas, como en Organismos, sobre el nombre que se enseña
-    y sobre la razón social ya normalizada, para que «s2 grupo slu» encuentre «S2 GRUPO
-    SOLUCIONES DE SEGURIDAD, S.L.U.». El puesto y las cifras son los del ranking entero:
+    busca sin acentos ni mayúsculas, como en Organismos, en todas sus razones sociales y no
+    solo en la que se enseña —Cancom sale como «Kapsch BusinessCom GmbH»—, y también en la
+    ya normalizada, para que «s2 grupo slu» encuentre «S2 GRUPO SOLUCIONES DE SEGURIDAD,
+    S.L.U.». Con cuál ha casado lo dice `conocida_por`. El puesto y las cifras son los del ranking entero:
     buscar filtra, no recalcula.
 
     Si lo buscado sale poco o nada en el ámbito elegido, se busca también en «Toda la IT»
@@ -278,7 +329,7 @@ def adjudicatarios(con: sqlite3.Connection, *, ambito: Ambito | None = None,
     # cientos de miles de filas de `licitaciones` (4,6 s -> 0,03 s, ver `contratos_de`).
     entrada, params = _entrada_expedientes(ambito)
     filas = con.execute(
-        f"""SELECT {_GRUPO} AS g, l.id, l.fecha_adjudicacion, l.adjudicatario,
+        f"""SELECT {_GRUPO} AS g, l.id, l.fuente, l.fecha_adjudicacion, l.adjudicatario,
                   l.nif_adjudicatario,
                   COALESCE(l.importe_adjudicacion, l.importe_referencia) AS importe,
                   l.organo
@@ -287,14 +338,14 @@ def adjudicatarios(con: sqlite3.Connection, *, ambito: Ambito | None = None,
     ).fetchall()
     # Sin tope: el número de anuncios no lo es de empresas. Un acuerdo marco tiene varias, y
     # con ese tope 9 adjudicaciones suizas enseñaban 9 empresas de 19.
-    todas, distintas = _ranking_empresas(filas, None)
     buscado = _normalizar_busqueda(q)
     clave_buscada = normalizar_empresa(q) if buscado else None
-    elegidas = [
-        e for e in todas
-        if not buscado or buscado in _normalizar_busqueda(e["empresa"])
-        or (clave_buscada and clave_buscada in (normalizar_empresa(e["empresa"]) or ""))
-    ]
+
+    def casa(nombre):
+        return buscado in _normalizar_busqueda(nombre) or bool(
+            clave_buscada and clave_buscada in (normalizar_empresa(nombre) or ""))
+
+    elegidas, distintas = _ranking_empresas(filas, None, casa if buscado else None)
     salida = {"total": len(elegidas), "distintos": distintas, "items": elegidas[:limite]}
     en_toda_la_it = ambito is not None and ambito.categoria == categorias.TODA_LA_IT
     if (buscado and buscar_fuera and not en_toda_la_it

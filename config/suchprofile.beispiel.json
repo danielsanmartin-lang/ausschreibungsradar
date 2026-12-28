@@ -64,12 +64,23 @@
         "awareness-tool", "awareness-portal", "awareness-lösung",
         "cyber-awareness", "cyberawareness",
         "sicherheitsbewusstsein", "sicherheitssensibilisierung", "sicherheitskultur",
-        "sicherheitsschulung", "informationssicherheitsschulung",
+        "informationssicherheitsschulung",
         "cybersicherheitsschulung",
         "human firewall", "human-firewall",
         "cyberhygiene", "cyber-hygiene",
         "datenschutzschulung", "datenschutz-schulung",
-        "datenschutzsensibilisierung", "datenschutz-sensibilisierung"
+        "datenschutzsensibilisierung", "datenschutz-sensibilisierung",
+        "deepfake", "deep fake", "deep-fake", "ceo-fraud", "ceo fraud", "spearphishing",
+        "awarenessschulung", "awarenesstraining", "awarenessplattform", "awarenesstool",
+        "awareness tool", "awareness portal", "awareness lösung", "awareness-building",
+        "cybersecurity training", "cybersecurity-training",
+        "cyber security training", "cyber-security-training",
+        "cybertraining", "cyberschulung", "cybersicherheitstraining",
+        "it-security-schulung", "it-security schulung",
+        "it-security-training", "it-security training",
+        "it-sicherheitstraining", "informationssicherheitstraining",
+        "datenschutzunterweisung", "datenschutzseminar", "seminar datenschutz",
+        "knowbe4", "sosafe", "hoxhunt", "zenguide"
       ],
       "schwache_begriffe": [
         "sensibilisier", "awareness", "bewusstsein",
@@ -78,14 +89,19 @@
         "beschäftigtenschulung", "beschäftigtensensibilisierung",
         "nutzerschulung", "nutzersensibilisierung",
         "anwenderschulung", "anwendersensibilisierung",
-        "benutzerschulung", "personalschulung"
+        "benutzerschulung", "personalschulung",
+        "e-training", "web based training", "web-based training",
+        "online-training", "onlinetraining", "mitarbeitertraining", "seminar", "webinar",
+        "lerninhalt", "lernplattform", "lernmodul", "lernsoftware",
+        "sicherheitsschulung"
       ],
       "erforderlicher_kontext": [
         "cyber", "it-sicherheit", "it sicherheit",
+        "it-security", "it security",
         "informationssicherheit", "datensicherheit",
         "bsi ", "it-grundschutz", "grundschutz", "isms",
         "iso 27001", "iso-27001", "27001",
-        "nis2", "nis-2", "nis 2", "kritis", "tisax",
+        "nis2", "nis-2", "nis 2", "kritis ", "tisax",
         "phishing", "social engineering", "social-engineering",
         "ransomware", "malware", "schadsoftware", "schadprogramm", "trojaner",
         "sicherheitsvorfall", "sicherheitslücke", "datenpanne",
@@ -94,7 +110,8 @@
       "ausschluss": [
         "cybermobbing", "cyber-mobbing",
         "cybergrooming", "cyber-grooming",
-        "cybergewalt"
+        "cybergewalt",
+        "hostile environment"
       ],
       "mindestbetrag": null,
       "bundesland": [],
@@ -105,7 +122,8 @@
         "sensibilisierung", "sicherheitsbewusstsein", "sicherheitsschulung",
         "awareness-schulung", "awareness-plattform",
         "cybersicherheit", "cyber-sicherheit", "cybersecurity",
-        "it-sicherheit", "informationssicherheit", "it-grundschutz"
+        "it-sicherheit", "informationssicherheit", "it-grundschutz",
+        "deepfake"
       ]
     },
     {
@@ -113,7 +131,7 @@
       "aktiv": true,
       "cpv_praefixe": ["72500000", "72200000", "72413000", "48730000", "48180000"],
       "starke_begriffe": [
-        "dmarc", "dkim", "mta-sts", "bimi",
+        "dmarc", "dkim", "mta-sts",
         "spf-record", "spf-eintrag", "sender policy framework",
         "e-mail-sicherheit", "e-mail sicherheit", "email-sicherheit",
         "emailsicherheit", "mailsicherheit",
@@ -123,23 +141,37 @@
         "anti-phishing", "antiphishing", "anti-spam", "antispam",
         "spam-filter", "spamfilter", "spamschutz", "spam-schutz",
         "e-mail-filter", "mailfilter", "mail-filter",
-        "spoofing", "domain-spoofing",
+        "domain-spoofing",
         "absenderauthentifizierung", "absender-authentifizierung",
         "e-mail-authentifizierung",
         "virtuelle poststelle", "virtuelle-poststelle",
-        "verschlüsselungsgateway", "signaturgateway"
+        "verschlüsselungsgateway", "signaturgateway",
+        "mail-security", "mail security", "email-security", "email security",
+        "mail-sicherheit", "mail sicherheit", "email sicherheit",
+        "mail gateway", "email gateway", "secure-mail", "secure mail", "securemail",
+        "secure email", "secure e-mail",
+        "mailschutz", "mail-schutz", "emailschutz", "email-schutz",
+        "mailverschlüsselung", "mail-verschlüsselung",
+        "emailverschlüsselung", "email-verschlüsselung",
+        "mailsignatur", "e-mail-signatur", "s/mime", "smime",
+        "anti spam", "spam malware",
+        "proofpoint", "proof point", "nospam", "hornetsecurity", "clearswift",
+        "seppmail", "fortimail", "zertificon", "mimecast", "ironport",
+        "retarus", "totemo", "expurgate",
+        "mailsecurity", "emailsecurity", "email protection", "e-mail protection",
+        "email inspector", "defender for office"
       ],
       "schwache_begriffe": [
         "mailserver", "mail-server", "mailsystem", "e-mail-system",
         "mailinfrastruktur", "e-mail-infrastruktur", "mailumgebung",
-        "exchange", "exchange online", "groupware", "spf "
+        "exchange", "exchange online", "groupware", "spf ", "spoofing", "bimi"
       ],
       "erforderlicher_kontext": [
         "it-sicherheit", "it sicherheit", "cybersicherheit", "cyber-sicherheit",
         "cybersecurity", "cyberangriff", "informationssicherheit", "datensicherheit",
         "phishing", "malware", "schadsoftware", "ransomware", "virenschutz",
         "spam", "verschlüsselung", "bsi ", "it-grundschutz",
-        "authentifizierung", "mehrfaktor", "spoofing", "quarantäne",
+        "authentifizierung", "mehrfaktor", "quarantäne",
         "sicherheitsvorfall", "bedrohungsabwehr"
       ],
       "ausschluss": [
@@ -153,7 +185,8 @@
       "abfrage_begriffe": [
         "dmarc", "dkim", "mta-sts", "anti-phishing", "antiphishing", "spoofing",
         "secure email gateway", "e-mail-sicherheit", "e-mail-verschlüsselung",
-        "spamfilter", "spam-filter", "mailgateway", "absenderauthentifizierung"
+        "spamfilter", "spam-filter", "mailgateway", "absenderauthentifizierung",
+        "e-mail-security", "email security", "proofpoint", "nospamproxy", "seppmail"
       ]
     },
     {
@@ -166,7 +199,8 @@
         "sicherheitsbewusstsein", "sicherheitssensibilisierung",
         "cybersicherheit", "cyber-sicherheit", "cybersecurity",
         "it-sicherheit", "informationssicherheit", "it-grundschutz",
-        "dmarc", "dkim", "e-mail-sicherheit", "secure email gateway"
+        "dmarc", "dkim", "e-mail-sicherheit", "secure email gateway",
+        "deepfake", "mail-security", "mail security", "email security", "s/mime", "proofpoint"
       ],
       "schwache_begriffe": [],
       "erforderlicher_kontext": [],

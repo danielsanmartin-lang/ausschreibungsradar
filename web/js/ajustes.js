@@ -95,7 +95,6 @@ async function cargarAjustes() {
   if (!carga.terminar()) return;
 
   perfilesOriginales = JSON.parse(JSON.stringify(d.perfiles));
-  pintarAvisoEquipo(d.equipo_pendiente);
 
   $('consejos').innerHTML = '<ul>' + [
     '<b>Nutze Wortstämme, keine ganzen Wörter.</b> „sensibilisier“ deckt Sensibilisierung, sensibilisieren und Sensibilisierungsmaßnahme ab.',
@@ -141,72 +140,8 @@ async function cargarAjustes() {
   $('ajustes-aviso').textContent = '';
 }
 
-// La lista de términos del equipo llega con cada versión. Si no habías tocado los tuyos
-// se aplica sola; si los habías cambiado, se pregunta aquí: ver qué cambiaría, usarla o
-// quedarte con los tuyos (ver radar/perfiles_equipo.py).
-function pintarAvisoEquipo(pendiente) {
-  const caja = $('aviso-equipo');
-  caja.hidden = !pendiente;
-  if (!pendiente) return;
-  caja.innerHTML = `
-    <p><strong>Es gibt neue Suchbegriffe vom Team.</strong> Sie wurden nicht von selbst
-      übernommen, weil du deine geändert hast. Wenn du sie verwendest, bleiben deine gesichert in
-      <code>suchprofile.vorherige.json</code>.</p>
-    <div class="botones">
-      <button class="boton-sec" data-accion="previsualizar">Vorschau</button>
-      <button class="boton-pri" data-accion="aplicar">Team-Suchprofil verwenden</button>
-      <button class="boton-sec" data-accion="descartar">Meine behalten</button>
-    </div>
-    <div class="resultado" hidden></div>`;
-  caja.querySelectorAll('button').forEach((b) =>
-    b.addEventListener('click', () => decidirEquipo(b.dataset.accion)));
-}
-
 const fraseCambio = (d) => `${plural(d.entran, 'kommt', 'kommen')} dazu, ` +
   `${plural(d.salen, 'fällt', 'fallen')} weg`;
-
-async function decidirEquipo(accion) {
-  const caja = $('aviso-equipo');
-  const resultado = caja.querySelector('.resultado');
-  caja.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-  resultado.hidden = false;
-  resultado.textContent = accion === 'descartar' ? 'Wird gespeichert …'
-    : 'Wird über alle geladenen Daten berechnet …';
-  let r, d;
-  try {
-    r = await fetch('/api/perfiles-equipo', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ accion }),
-    });
-    d = await r.json();
-  } catch {
-    d = { error: 'Der Radar ist nicht erreichbar.' };
-  } finally {
-    caja.querySelectorAll('button').forEach((b) => { b.disabled = false; });
-  }
-  if (!r || !r.ok) {
-    resultado.textContent = d.error || 'Das hat nicht geklappt.';
-    return;
-  }
-  if (accion === 'previsualizar') {
-    resultado.innerHTML =
-      `Mit dem Team-Suchprofil wären es statt <strong>${d.antes.toLocaleString(LOC)}</strong> ` +
-      `<strong>${d.despues.toLocaleString(LOC)}</strong> Treffer ` +
-      `(${fraseCambio(d)}).`;
-    return;
-  }
-  if (accion === 'aplicar') {
-    await cargarAjustes();
-    $('ajustes-aviso').textContent = d.pendiente
-      ? 'Team-Suchprofil gespeichert · gilt, sobald der laufende Abruf fertig ist'
-      : `Team-Suchprofil übernommen · ${d.coincidencias.toLocaleString(LOC)} Treffer`;
-    await cargarResumen();
-    await cargarLista();
-    return;
-  }
-  caja.hidden = true;
-}
 
 // --- Términos que quizá faltan ------------------------------------------------
 //

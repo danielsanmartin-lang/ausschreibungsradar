@@ -682,12 +682,18 @@ async function abrirPanel(id) {
         ultimoTotalSinFiltros += cambios.estado === 'descartado' ? -1 : 1;
       }
       offset -= quitadas.lista;
-      ultimoTotal -= quitadas.lista;
+      ultimoTotal -= quitadas.lista + quitadas['lista-dudosas'];
+      dudosasOffset -= quitadas['lista-dudosas'] + quitadas.promovidas;
+      dudosasTotal -= quitadas['lista-dudosas'];
       // Sin la tarjeta en la Bandeja no se sabe si ahora debe salir (seguir algo de
       // «Otras» la pasa a la Bandeja): se rehace, que no es la lista que se está mirando.
       // Y si se ha quedado vacía, también, para que diga por qué.
-      if (!quitadas.encontradas || ultimoTotal <= 0) cargarLista();
-      else pintarContador();
+      if (!quitadas.encontradas || ultimoTotal <= 0
+          || (quitadas.lista && ultimoTotal <= dudosasTotal)) cargarLista();
+      else {
+        pintarContador();
+        pintarTituloDudosas();
+      }
       otrasOffset -= quitadas['otras-lista'];
       otrasTotal -= quitadas['otras-lista'];
       if (otrasTotal <= 0 && vistaActual === 'otras') cargarOtras();
@@ -1163,8 +1169,10 @@ function sigueEnLista(idLista, estado) {
 function aplicarTriajeEnListas(ids, estado) {
   // `vistas` cuenta las tarjetas encontradas: si la Bandeja no tenía ninguna (se ha triado
   // desde otra pestaña o desde un aviso), quien llama la rehace.
-  const quitadas = { lista: 0, 'otras-lista': 0, encontradas: 0 };
-  for (const idLista of ['lista', 'otras-lista']) {
+  // `promovidas`, las dudosas que con esto dejan de serlo: se quedan donde están hasta que se
+  // rehaga la lista, para no perder el sitio, pero el servidor ya las cuenta arriba.
+  const quitadas = { lista: 0, 'lista-dudosas': 0, 'otras-lista': 0, encontradas: 0, promovidas: 0 };
+  for (const idLista of ['lista', 'lista-dudosas', 'otras-lista']) {
     const cont = $(idLista);
     // Una tarjeta por expediente: si varios ids del grupo estuvieran en pantalla, que
     // no se cuente dos veces el mismo.
@@ -1173,9 +1181,11 @@ function aplicarTriajeEnListas(ids, estado) {
       for (const el of cont.querySelectorAll(`.tarjeta[data-id="${Number(id)}"]`)) {
         if (!el._it || vistas.has(el)) continue;
         vistas.add(el);
-        if (idLista === 'lista') quitadas.encontradas += 1;
+        if (idLista !== 'otras-lista') quitadas.encontradas += 1;
         if (sigueEnLista(idLista, estado)) {
-          const nueva = tarjeta({ ...el._it, estado_revision: estado });
+          const tocada = estado !== 'nuevo' && estado !== 'vista';
+          if (idLista === 'lista-dudosas' && tocada && el._it.dudosa) quitadas.promovidas += 1;
+          const nueva = tarjeta({ ...el._it, estado_revision: estado, dudosa: el._it.dudosa && !tocada });
           nueva.classList.toggle('seleccionada', el.classList.contains('seleccionada'));
           el.replaceWith(nueva);
         } else {

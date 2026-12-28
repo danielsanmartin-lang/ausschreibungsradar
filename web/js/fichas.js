@@ -175,6 +175,7 @@ function filaEmpresa(e, ambito) {
       <span><b>${fmtImporte(e.importe)}</b></span>
     </div>`;
   el.querySelector('h3').textContent = e.empresa;
+  if (e.conocida_por) el.querySelector('h3').after(crear('div', 'conocida-por', tambienConocida(e)));
   el.prepend(botonEstrella('empresa', e.empresa, e.favorito));
   // Una ARGE con un partner dentro lleva la etiqueta; el botón es para marcar a la empresa.
   if (e.con_partner && !e.partner) {
@@ -991,6 +992,7 @@ function pintarFichaCompetidor(cont, d, ambito) {
   $('vista-titulo').textContent = nombre;
   $('vista-sub').textContent = [
     nombre !== d.empresa ? d.empresa : '',
+    tambienConocida(d),
     d.nifs && d.nifs.length ? `Register-Nr. ${d.nifs.join(', ')}` : '',
     `Bereich: ${d.ambito}`,
   ].filter(Boolean).join(' · ');
@@ -1316,7 +1318,7 @@ function pintarFichaOrganismo(cont, d, ambito) {
     nota(gana, 'Kein Zuschlag mit genanntem Auftragnehmer.');
   } else {
     ranking(gana, empresas.map((e) => ({
-      nombre: nombreEmpresa(e.empresa), titulo: e.empresa, parte: e.contratos,
+      nombre: nombreEmpresa(e.empresa), titulo: empresaConAlias(e), parte: e.contratos,
       detalle: fmtImporteCorto(e.importe), valor: fmtEntero(e.contratos),
       filas: [{ valor: plural(e.contratos, 'Auftrag', 'Aufträge') },
               { valor: fmtImporteCorto(e.importe), nombre: 'insgesamt' }],

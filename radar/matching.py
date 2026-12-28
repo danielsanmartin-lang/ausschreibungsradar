@@ -230,11 +230,15 @@ class Perfil:
         # literales, medido sobre esta base: 4,1 s con literales, 32,1 s con el ancla.
         # Los pocos miles de textos que la criba deja pasar de más los descarta
         # después la comprobación término a término, que ya es exacta.
-        candidatos = [
+        candidatos = {
             normalizar(t).strip()
             for t in self.terminos_fuertes + self.terminos_debiles
             if normalizar(t).strip()
-        ]
+        }
+        # Sin los que llevan otro dentro: donde está «awareness-schulung» está
+        # «awareness». Deja pasar lo mismo y el tiempo depende de cuántas ramas haya.
+        candidatos = sorted(c for c in candidatos
+                            if not any(o != c and o in c for o in candidatos))
         self._criba = (
             re.compile("|".join(re.escape(c) for c in candidatos)) if candidatos else None
         )
@@ -268,12 +272,17 @@ class Resultado:
     casa: bool
     puntuacion: float = 0.0
     motivo: str = ""
+    # Casa, pero probablemente de rebote (ver `_es_dudosa`).
+    dudosa: bool = False
 
 
 def evaluar(perfil: Perfil, texto: str, cpvs: list[str], importe: float | None,
             bundesland: str | None, fuente: str | None = None,
-            ya_normalizado: bool = False, land: str | None = None) -> Resultado:
+            ya_normalizado: bool = False, land: str | None = None,
+            titulo: str | None = None) -> Resultado:
     """Aplica un perfil a una licitación.
+
+    `titulo` solo sirve para decidir si es dudosa (ver `_es_dudosa`): no cambia si entra.
 
     `ya_normalizado` evita repetir la normalización del texto una vez por perfil.
     La base la guarda hecha (columna `texto_reglas_norm`, la que lee `_SELECT_EVAL`), y
@@ -352,10 +361,61 @@ def evaluar(perfil: Perfil, texto: str, cpvs: list[str], importe: float | None,
         puntuacion += 0.5
         partes.append("relevanter Auftragswert")
 
-    return Resultado(True, round(puntuacion, 2), " · ".join(partes))
+    return Resultado(True, round(puntuacion, 2), " · ".join(partes),
+                     dudosa=not fuertes and _es_dudosa(perfil, t, titulo))
 
 
 # --- Carga de perfiles -----------------------------------------------------
+
+
+# --- Dudosas -------------------------------------------------------------------------
+#
+# Lo que entra de rebote. Casi todo lo que se compra trae una formación —la del programa
+# nuevo— y nombra la seguridad informática en algún párrafo, y con eso basta para casar:
+# hospitales, SAP, archivos, redes. Medido el 28-12-2026, 17 de las 25 abiertas con plazo.
+# No se puede dejar fuera, porque entre ellas hay alguna buena, así que entra y la Bandeja
+# la agrupa aparte.
+#
+# Lo que las separa es la distancia: «Schulung zur Informationssicherheit» lleva las dos
+# palabras juntas, y «Lieferung, Installation, Schulung … Zertifizierung nach ISO 27001»,
+# en párrafos distintos. Leídas una a una las que quedaban entre 80 y 300 caracteres, todas
+# las de formación eran la del producto. Las palabras que ya hablan de personas
+# («Awareness», «Sensibilisierung») valen a más distancia: el apoyo al programa de
+# awareness de Rijnland estaba a 176.
+
+DISTANCIA_FORMACION = 100
+DISTANCIA_RESTO = 300
+
+# Sobre texto normalizado, en los cuatro idiomas de las fuentes.
+_FORMACION = re.compile(
+    r"schulung|training|fortbildung|weiterbildung|unterweisung|qualifizierung|lehrgang|"
+    r"\bseminar|webinar|\bwbt\b|e-?learning|\blern(?:inhalt|plattform|modul|software)|"
+    r"opleiding|bijscholing|nascholing|\bcursus|\bformation|\bformazione|"
+    r"(?:notfall|krisen|cyber)ubung")
+
+
+def _posiciones(terminos, texto: str) -> list[int]:
+    return [m.start() for _, literal, pat in terminos if literal in texto
+            for m in pat.finditer(texto)]
+
+
+def _es_dudosa(perfil: Perfil, texto: str, titulo: str | None) -> bool:
+    """Si una coincidencia sin términos inequívocos ha entrado, seguramente, de rebote.
+
+    No lo es si el título habla de seguridad, lleva el término ambiguo o dice que lo que
+    se contrata es una formación; ni si en el texto las dos cosas van cerca. El perfil llega
+    ya preparado, y el texto, normalizado.
+    """
+    titulo = normalizar(titulo or "")[:LARGO_TITULO_ENCAJE]
+    if (_FORMACION.search(titulo) or any(_casan(perfil._contexto, titulo))
+            or any(_casan(perfil._debiles, titulo))):
+        return False
+    contexto = _posiciones(perfil._contexto, texto)
+    for termino in perfil._debiles:
+        tope = DISTANCIA_FORMACION if _FORMACION.search(termino[1]) else DISTANCIA_RESTO
+        if any(abs(a - b) <= tope for a in _posiciones([termino], texto) for b in contexto):
+            return False
+    return True
 
 
 # --- Encaje -------------------------------------------------------------------------
@@ -368,7 +428,7 @@ def evaluar(perfil: Perfil, texto: str, cpvs: list[str], importe: float | None,
 #
 # - claro: el título nombra un término fuerte, o uno ambiguo con su contexto.
 # - posible: hay un término fuerte pero fuera del título, o el título habla de seguridad y
-#   lo ambiguo está en la descripción.
+#   lo ambiguo está en la descripción, o al revés si lo ambiguo no es una formación.
 # - dudoso: solo términos ambiguos, y el título no habla de seguridad. Y las compras de
 #   espacio en los medios: «Mediaschaltung für die Kampagne zur Cybersicherheit» lo dice
 #   todo en el título, y lo que compra son anuncios.
@@ -424,7 +484,11 @@ def encaje_de(objeto: str | None, motivo: str | None) -> str:
     contexto = en_titulo(terminos(_MOTIVO_CONTEXTO))
     if en_titulo(fuertes) or (contexto and en_titulo(ambiguos)):
         return ENCAJE_CLARO
-    return ENCAJE_POSIBLE if fuertes or contexto else ENCAJE_DUDOSO
+    # «Awareness-Maßnahme» en el título ya dice de qué va, aunque la seguridad se nombre en
+    # la descripción; «Schulung» no, que puede ser de cualquier cosa.
+    sin_formacion = [a for a in ambiguos if not _FORMACION.search(normalizar(a))]
+    return (ENCAJE_POSIBLE if fuertes or contexto or en_titulo(sin_formacion)
+            else ENCAJE_DUDOSO)
 
 
 def preparar_perfiles(ruta: Path | str | None = None) -> Path:
@@ -438,7 +502,7 @@ def preparar_perfiles(ruta: Path | str | None = None) -> Path:
     ruta = Path(ruta) if ruta else PERFILES_POR_DEFECTO
     if ruta == PERFILES_POR_DEFECTO:
         # Antes que la plantilla: en una app repartida, quien no tiene términos empieza
-        # con los del equipo, y quien no los ha tocado recibe los nuevos. Fuera de una app
+        # con los del equipo, y a los demás les llegan los nuevos. Fuera de una app
         # empaquetada no hace nada (ver `perfiles_equipo`).
         from .perfiles_equipo import Sincronizador
 
@@ -694,13 +758,13 @@ def terminos_para_consultas(perfiles: list[Perfil]) -> tuple[list[str], list[str
 
 
 # Se sube A MANO cuando cambia la LÓGICA de evaluación: `evaluar`, `patron`,
-# `prefijo_cpv` o `_casan`. Sin esto la pasada incremental es una trampa: el día que
+# `prefijo_cpv`, `_casan` o `_es_dudosa`. Sin esto la pasada incremental es una trampa: el día que
 # `patron()` dejó de casar "formacion" dentro de "informacion" había que retirar 612 de
 # 943 matches, y ni la huella de los perfiles ni la de ninguna ficha había cambiado, así
 # que una reevaluación incremental habría dejado la bandeja mintiendo para siempre.
 #
 # Va con prefijo propio: las versiones 1.x de esta aplicación guardaban otra huella.
-VERSION_MATCHING = "de-1"
+VERSION_MATCHING = "de-2"
 
 # Donde se anota con qué perfiles se evaluó la base la última vez. Mismo idioma de
 # autocorrección que las VERSION_* de `db.py`.
@@ -731,7 +795,8 @@ LOTE = 5_000
 # recorrer entero cada registro alemán para nada.
 _SELECT_EVAL = f"""SELECT id, COALESCE(texto_reglas_norm, '') AS texto, cpv,
                           importe_referencia, bundesland, fuente,
-                          CASE WHEN fuente IN {FUENTES_VECINOS} THEN land END AS land
+                          CASE WHEN fuente IN {FUENTES_VECINOS} THEN land END AS land, objeto,
+                          huella_evaluada IS NOT huella AS pendiente
                      FROM licitaciones"""
 
 # Escrito con `IS NOT` y no con `IS NULL OR !=` porque es el WHERE del índice parcial
@@ -792,11 +857,12 @@ def _volcar(con: sqlite3.Connection, altas: list[tuple], bajas: list[tuple]) -> 
     """
     if altas:
         con.executemany(
-            """INSERT INTO matches (licitacion_id, perfil, puntuacion, motivo, creado_en)
-               VALUES (?, ?, ?, ?, ?)
+            """INSERT INTO matches (licitacion_id, perfil, puntuacion, motivo, creado_en, dudosa)
+               VALUES (?, ?, ?, ?, ?, ?)
                ON CONFLICT(licitacion_id, perfil) DO UPDATE SET
                  puntuacion = excluded.puntuacion,
                  motivo = excluded.motivo,
+                 dudosa = excluded.dudosa,
                  lotes = NULL,
                  importe_lotes = NULL""",
             altas,
@@ -868,7 +934,7 @@ def lotes_que_casan(perfil: Perfil, objeto: str | None, lotes: list[dict], cpvs:
             continue
         res = evaluar(perfil, normalizar(componer_texto_reglas(objeto, texto, None)),
                       lote.get("cpv") or cpvs, _a_numero(lote.get("importe")), bundesland, fuente,
-                      ya_normalizado=True, land=land)
+                      ya_normalizado=True, land=land, titulo=objeto)
         if res.casa:
             salida.append((lote, res))
     return salida
@@ -894,6 +960,10 @@ def _lotes_que_encajan(con: sqlite3.Connection, candidatos: dict[int, list],
     ids = list(candidatos)
     actualizar: list[tuple] = []
     nuevas: list[tuple] = []
+    # Las que un lote saca de dudosas: con el título delante, el lote 3 «Schulung» de unas
+    # «Leistungen zur IT-Sicherheit» lleva juntas dos palabras que en el anuncio entero
+    # estaban a tres lotes de distancia.
+    seguras: list[tuple] = []
     for i in range(0, len(ids), 500):
         trozo = ids[i:i + 500]
         filas = con.execute(
@@ -909,6 +979,9 @@ def _lotes_que_encajan(con: sqlite3.Connection, candidatos: dict[int, list],
             for perfil, casa_entera in candidatos[fila["id"]]:
                 casan = lotes_que_casan(perfil, fila["objeto"], lotes, cpvs, fila["bundesland"],
                                         fila["fuente"], fila["land"])
+                dudosa = all(res.dudosa for _, res in casan)
+                if casa_entera and not dudosa:
+                    seguras.append((fila["id"], perfil.nombre))
                 if not casan or len(casan) >= len(lotes):
                     continue
                 resumen = [{"lote": l.get("lote"), "nombre": l.get("nombre"),
@@ -923,7 +996,7 @@ def _lotes_que_encajan(con: sqlite3.Connection, candidatos: dict[int, list],
                 mejor = max(casan, key=lambda x: x[1].puntuacion)
                 nuevas.append((*par, mejor[1].puntuacion,
                                f"Los {mejor[0].get('lote')}: {mejor[1].motivo}",
-                               momento, texto, importe))
+                               momento, texto, importe, int(dudosa)))
                 if par in existentes:
                     stats["retirados"] -= 1
                     stats["actualizados"] += 1
@@ -932,15 +1005,19 @@ def _lotes_que_encajan(con: sqlite3.Connection, candidatos: dict[int, list],
     if actualizar:
         con.executemany("UPDATE matches SET lotes = ?, importe_lotes = ?"
                         " WHERE licitacion_id = ? AND perfil = ?", actualizar)
+    if seguras:
+        con.executemany(
+            "UPDATE matches SET dudosa = 0 WHERE licitacion_id = ? AND perfil = ?", seguras)
     if not nuevas:
         return
     con.executemany(
         """INSERT INTO matches (licitacion_id, perfil, puntuacion, motivo, creado_en,
-                                lotes, importe_lotes)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
+                                lotes, importe_lotes, dudosa)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(licitacion_id, perfil) DO UPDATE SET
              puntuacion = excluded.puntuacion, motivo = excluded.motivo,
-             lotes = excluded.lotes, importe_lotes = excluded.importe_lotes""", nuevas)
+             lotes = excluded.lotes, importe_lotes = excluded.importe_lotes,
+             dudosa = excluded.dudosa""", nuevas)
 
 
 def reevaluar(con: sqlite3.Connection, perfiles: list[Perfil], *,
@@ -976,7 +1053,12 @@ def reevaluar(con: sqlite3.Connection, perfiles: list[Perfil], *,
     huella = huella_perfiles(perfiles)
     guardada = leer_preferencia(con, CLAVE_HUELLA_PERFILES)
     motivo = None
-    if incremental and guardada != huella:
+    # Con otros términos hay que volver a evaluarlo todo, pero las temáticas no dependen de
+    # ellos: las de una ficha que no ha cambiado siguen valiendo. Clasificar es lo más caro
+    # de la pasada —unas cuatro quintas partes—, y con la lista del equipo le toca a todo el
+    # mundo el día que se actualiza. Quien pide la pasada completa la tiene entera.
+    solo_terminos = incremental and guardada != huella
+    if solo_terminos:
         motivo = ("die Suchprofile haben sich geändert" if guardada
                   else "unbekannt, mit welchen Suchprofilen zuletzt bewertet wurde")
         incremental = False
@@ -1010,6 +1092,7 @@ def reevaluar(con: sqlite3.Connection, perfiles: list[Perfil], *,
     from . import categorias
     temas: list[tuple[int, str]] = []
     reclasificar: list[int] = []
+    conservar_temas = solo_terminos and categorias.al_dia(con)
     # Si TODO está pendiente —una base recién creada—, la pasada incremental también lo
     # clasifica todo, y hay que apuntarlo: si no, la primera carga acabaría con otra
     # pasada completa de temáticas que no cambiaría nada. En una base con historia la
@@ -1025,14 +1108,15 @@ def reevaluar(con: sqlite3.Connection, perfiles: list[Perfil], *,
             stats["evaluadas"] += 1
             progreso.fichas(stats["evaluadas"])
             cpvs = (fila["cpv"] or "").split()
-            reclasificar.append(fila["id"])
-            temas.extend((fila["id"], c)
-                         for c in categorias.clasificar_ficha(fila["texto"], cpvs))
+            if fila["pendiente"] or not conservar_temas:
+                reclasificar.append(fila["id"])
+                temas.extend((fila["id"], c)
+                             for c in categorias.clasificar_ficha(fila["texto"], cpvs))
             for perfil in perfiles:
                 res = evaluar(
                     perfil, fila["texto"], cpvs,
                     fila["importe_referencia"], fila["bundesland"], fila["fuente"],
-                    ya_normalizado=True, land=fila["land"],
+                    ya_normalizado=True, land=fila["land"], titulo=fila["objeto"],
                 )
                 par = (fila["id"], perfil.nombre)
                 # Los lotes van todos en la fila de su anuncio. Lo excluido entra también: la exclusión puede venir de otro
@@ -1042,7 +1126,7 @@ def reevaluar(con: sqlite3.Connection, perfiles: list[Perfil], *,
                             ("oeffentlichevergabe", *FUENTES_VECINOS))):
                     por_lotes.setdefault(fila["id"], []).append((perfil, res.casa))
                 if res.casa:
-                    altas.append((*par, res.puntuacion, res.motivo, momento))
+                    altas.append((*par, res.puntuacion, res.motivo, momento, int(res.dudosa)))
                     if par in existentes:
                         stats["actualizados"] += 1
                     else:

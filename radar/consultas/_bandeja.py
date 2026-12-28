@@ -94,6 +94,29 @@ def consulta_fts(texto: str | None) -> str | None:
     return " ".join(salida) or None
 
 
+# --- Dudosas -------------------------------------------------------------------------
+#
+# Lo que entró seguramente de rebote (`matches.dudosa`, ver `matching._es_dudosa`) sale en
+# la Bandeja agrupado al final. Se decide por EXPEDIENTE y sin mirar los filtros: con que
+# un anuncio o un perfil lo dé por bueno, lo es, y no cambia de grupo al filtrar. Tampoco
+# lo es lo que ya se ha tocado —seguirlo, descartarlo, una nota—: eso ya lo ha decidido
+# alguien. «Vista» no cuenta, que es lo que pone «Ungeprüfte aufräumen».
+#
+# No resta de ninguna cifra: los contadores, «57 de 668» y lo que se abre desde la Analítica
+# cuentan los dos grupos, y la pantalla dice cuántas hay en el segundo.
+DUDOSAS_APARTE = "aparte"  # la lista, sin ellas; el total, con ellas
+DUDOSAS_SOLO = "solo"
+_DUDOSAS_SIN = "sin"
+
+_ES_DUDOSA = f"""{_GRUPO} NOT IN (
+        SELECT {_GRUPO} FROM matches m CROSS JOIN licitaciones l ON l.id = m.licitacion_id
+         WHERE m.dudosa = 0
+        UNION
+        SELECT {_GRUPO} FROM revisiones r CROSS JOIN licitaciones l ON l.id = r.licitacion_id
+         WHERE r.estado NOT IN ('nuevo', 'vista') OR COALESCE(r.notas, '') != ''
+            OR COALESCE(r.asignado_a, '') != '')"""
+
+
 def _condiciones(
     con: sqlite3.Connection,
     *,
@@ -124,6 +147,7 @@ def _condiciones(
     nivel_admin: str | None = None,
     partner: bool = False,
     por_lote: bool = False,
+    dudosas: str | None = None,
 ) -> tuple[list[str], list]:
     """Construye el WHERE de la bandeja. Lo comparten la lista y los contadores.
 
@@ -206,6 +230,12 @@ def _condiciones(
             params.append(marca)
     if solo_casan:
         where.append("m.licitacion_id IS NOT NULL")
+    if dudosas == DUDOSAS_SOLO:
+        where.append(_ES_DUDOSA)
+    elif dudosas == _DUDOSAS_SIN:
+        where.append(f"NOT ({_ES_DUDOSA})")
+    elif dudosas:
+        raise ValueError(f"dudosas muss '{DUDOSAS_APARTE}' oder '{DUDOSAS_SOLO}' sein.")
     if puntuacion_min is not None:
         # Estricto, como `lista_corta` en la cartera: «más de 5,0».
         where.append("m.puntuacion > ?")
@@ -540,6 +570,7 @@ def bandeja(
     sda: str | None = None,
     nivel_admin: str | None = None,
     partner: bool = False,
+    dudosas: str | None = None,
     orden: str = ORDEN_POR_DEFECTO,
     limite: int = 200,
     offset: int = 0,
@@ -548,6 +579,10 @@ def bandeja(
 
     Y también lo que sigues o has presentado aunque ya no case: ver
     `ESTADOS_PROTEGIDOS`.
+
+    Cada una dice si es `dudosa`. Con `dudosas="aparte"` la lista no las trae, `total` las
+    sigue contando y `dudosas_total` dice cuántas son; `dudosas="solo"` trae solo esas. Sin
+    nada, salen todas en el orden pedido.
     """
     filtros = dict(
         perfil=perfil, estado_revision=estado_revision, solo_vivas=solo_vivas,
@@ -560,7 +595,8 @@ def bandeja(
         importe_max=importe_max, sda=sda, nivel_admin=nivel_admin, partner=partner,
         por_lote=True,
     )
-    where, params = _condiciones(con, **filtros)
+    de_la_lista = _DUDOSAS_SIN if dudosas == DUDOSAS_APARTE else dudosas
+    where, params = _condiciones(con, **filtros, dudosas=de_la_lista)
     orden_sql = ORDENES.get(orden, ORDENES[ORDEN_POR_DEFECTO])
 
     # Dos agrupaciones encadenadas, cada una arreglando un problema distinto:
@@ -578,7 +614,7 @@ def bandeja(
     #    puede ser anterior al previo de TED, y la tarjeta enseñaría «sin plazo» de un
     #    contrato ya licitado. Mismo orden en el filtro de fase y en sus cifras.
     sql = f"""
-        SELECT * FROM (
+        SELECT l.*, {_ES_DUDOSA} AS dudosa FROM (
             SELECT l.*,
                    group_concat(DISTINCT m.perfil) AS perfil,
                    MAX(m.puntuacion) AS puntuacion,
@@ -621,7 +657,9 @@ def bandeja(
         sql, [*ESTADOS_PROTEGIDOS, *params, limite, offset]
     ).fetchall()
 
-    total = contar(con, **filtros)
+    aparte = dudosas == DUDOSAS_APARTE
+    total = contar(con, **filtros, dudosas=None if aparte else dudosas)
+    dudosas_total = contar(con, **filtros, dudosas=DUDOSAS_SOLO) if aparte else None
 
     # Cuántas habría sin los filtros del usuario, para poder decir "57 de 668" y
     # que se entienda por qué no salen todas.
@@ -630,7 +668,8 @@ def bandeja(
     items = enlaces.anotar(con, [_preparar_item(dict(f)) for f in filas])
     anotar_llego_cerrada(con, items)
     anotar_partners(con, items)
-    return {"total": total, "total_sin_filtros": total_sin_filtros, "items": items}
+    return {"total": total, "total_sin_filtros": total_sin_filtros,
+            "dudosas_total": dudosas_total, "items": items}
 
 
 def _lotes_encajan(texto: str | None) -> list[dict]:
@@ -656,6 +695,7 @@ def _preparar_item(d: dict) -> dict:
     d.pop("raw", None)
     d.pop("texto_busqueda", None)
     d["lotes_encajan"] = _lotes_encajan(d.get("lotes_encajan"))
+    d["dudosa"] = bool(d.get("dudosa"))
     d["dias_restantes"] = _dias_restantes(d.get("fecha_limite_presentacion"))
     # «Nueva» se decide aquí y no en la interfaz: la regla vive en un sitio, y así
     # el CSV y la pantalla no pueden discrepar sobre qué es reciente.

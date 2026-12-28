@@ -9,8 +9,8 @@ data/
 config/suchprofile.json
 config/suchprofile.vorherige.json
 config/suchprofile.json.tmp
-# Qué lista del equipo se le aplicó o descartó cada uno (ver `radar/perfiles_equipo.py`).
-config/suchprofile.team.status.json
+# La última lista del equipo que recibió cada uno (ver `radar/perfiles_equipo.py`).
+config/suchprofile.team.zuletzt.json
 
 # Lo que aparta el actualizador para poder volver atrás (radar.anterior/, web.anterior/…).
 *.anterior

@@ -476,6 +476,9 @@ COLUMNAS_NUEVAS = {
     "matches": [
         ("lotes", "TEXT"),
         ("importe_lotes", "REAL"),
+        # Entró, pero seguramente de rebote: la Bandeja la agrupa aparte. La escribe
+        # `matching.reevaluar` (ver `matching._es_dudosa`).
+        ("dudosa", "INTEGER NOT NULL DEFAULT 0"),
     ],
     "licitaciones_versiones": [
         ("fecha_cambio", "TEXT"),

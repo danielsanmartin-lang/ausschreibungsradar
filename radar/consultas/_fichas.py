@@ -9,10 +9,10 @@ from datetime import date
 from .. import db
 from ._comun import (_a_fecha, _anuncios_del_ambito, _GRUPO, _importe, _mediana_redondeada,
                      _memo_fichas, _nombre_procedimiento, _normalizar_busqueda,
-                     _por_expediente, _es_ute, Ambito, empresas_en, nombre_de_empresa,
-                     normalizar_empresa)
+                     _por_expediente, _es_ute, Ambito, conocida_por, empresas_en,
+                     nombre_de_empresa, normalizar_empresa)
 from ._bandeja import _tarjetas
-from ._empresas import _emparejar_nifs, _enlazar_por_nif, _ranking_empresas
+from ._empresas import _enlazar_por_nif, _nifs_de_cada_una, _ranking_empresas
 from ._vencimientos import _clave_mejor_fin
 from ._quien_repite import (_cambios_de_proveedor, _ganadores, _retencion_de, _sucesiones,
                             TOP_SUCESIONES)
@@ -137,16 +137,18 @@ def _expedientes_de_organismo(con, nombre: str, ambito: Ambito) -> tuple[list, l
     return _memo_fichas(con, ("expedientes-organismo", nombre, ambito), calcular)
 
 
-def _expedientes_de_competidor(con, clave: str, ambito: Ambito) -> tuple[list, list]:
+def _expedientes_de_competidor(con, clave: str, ambito: Ambito) -> tuple[list, list, set, list]:
     """Los anuncios que ha ganado una empresa (por razón social normalizada o mismo NIF)
-    en el ámbito, y sus expedientes. Compartidos por la ficha y el desglose."""
+    en el ámbito, sus expedientes, sus razones sociales normalizadas y sus NIF. Compartidos
+    por la ficha y el desglose."""
     def calcular():
         todos = _anuncios_del_ambito(con, ambito, " AND l.adjudicatario IS NOT NULL")
         # Las razones sociales que son ella se unen por NIF/CIF como en el ranking de
         # Adjudicatarios (`_enlazar_por_nif`), no solo los anuncios que traen su NIF:
         # la mayoría no lo trae.
         normalizadas: dict = {}
-        canonica = _enlazar_por_nif(todos, normalizadas)
+        nifs = _nifs_de_cada_una(todos, normalizadas)
+        canonica = _enlazar_por_nif(todos, normalizadas, nifs)
         suya = canonica(clave)
         es: dict = {}
 
@@ -163,7 +165,8 @@ def _expedientes_de_competidor(con, clave: str, ambito: Ambito) -> tuple[list, l
 
         anuncios = [f for f in todos if es_ella(f)]
         claves_suyas = {clave} | {normalizadas[n] for n, si in es.items() if si}
-        return anuncios, _por_expediente(anuncios), claves_suyas
+        nifs_suyos = sorted({n for c in claves_suyas for n in nifs.get(c, ())})
+        return anuncios, _por_expediente(anuncios), claves_suyas, nifs_suyos
 
     return _memo_fichas(con, ("expedientes-competidor", clave, ambito), calcular)
 
@@ -191,7 +194,7 @@ def ficha_organismo(con: sqlite3.Connection, nombre: str, *,
                            reverse=True)
         ranking, distintas = _ranking_empresas(
             [{"g": f["g"], "adjudicatario": f["adjudicatario"],
-              "nif_adjudicatario": f["nif_adjudicatario"],
+              "nif_adjudicatario": f["nif_adjudicatario"], "fuente": f["fuente"],
               "importe": _importe(f), "organo": f["organo"]}
              for f in anuncios if f["adjudicatario"]],
             TOP_FICHA)
@@ -295,23 +298,24 @@ def ficha_competidor(con: sqlite3.Connection, empresa: str, *,
     ambito = ambito or Ambito()
 
     def calcular():
-        anuncios, expedientes, claves_suyas = _expedientes_de_competidor(con, clave, ambito)
+        anuncios, expedientes, claves_suyas, nifs_emp = _expedientes_de_competidor(
+            con, clave, ambito)
         if not anuncios:
             return None
 
         def es_suya(nombre):
             return normalizar_empresa(nombre) in claves_suyas
 
-        nifs_emp = sorted({
-            nif for f in anuncios if f["nif_adjudicatario"]
-            for n, nif in _emparejar_nifs(f["adjudicatario"], f["nif_adjudicatario"])
-            if nif and (es_suya(n) or len(empresas_en(f["adjudicatario"])) == 1)
-        })
         # Las razones sociales de ESTA empresa, no el campo `adjudicatario` entero: en un
         # expediente por lotes trae a todas las ganadoras unidas con « · » o «||», y como
         # título se coge la variante más larga, la ficha se titulaba con la lista entera.
-        variantes = sorted({n for f in anuncios for n in empresas_en(f["adjudicatario"])
-                            if es_suya(n)}) or [empresa]
+        veces: dict = {}
+        for f in anuncios:
+            for n in empresas_en(f["adjudicatario"]):
+                if es_suya(n):
+                    veces[n] = veces.get(n, 0) + 1
+        variantes = sorted(veces) or [empresa]
+        titulo = nombre_de_empresa(variantes)
 
         # Lo que le toca de cada expediente. Si lo ganó junto a otras, el anuncio no dice
         # cuánto se llevó cada una y se reparte a partes iguales, como el ranking de
@@ -322,7 +326,7 @@ def ficha_competidor(con: sqlite3.Connection, empresa: str, *,
             importe = _importe(f)
             if importe is None:
                 continue
-            ganadoras = max(1, len(_emparejar_nifs(f["adjudicatario"], f["nif_adjudicatario"])))
+            ganadoras = max(1, len(empresas_en(f["adjudicatario"])))
             previo = suyo.get(f["g"])
             if previo is None or importe / ganadoras > previo[0]:
                 suyo[f["g"]] = (importe / ganadoras, ganadoras - 1)
@@ -359,7 +363,8 @@ def ficha_competidor(con: sqlite3.Connection, empresa: str, *,
         organos = {(e["anuncios_filas"][0]["organo"] or "").strip() for e in expedientes}
 
         datos = {
-            "empresa": nombre_de_empresa(variantes),
+            "empresa": titulo,
+            "conocida_por": conocida_por(veces, titulo),
             "variantes": variantes,
             "nifs": nifs_emp,
             "ambito": ambito.etiqueta,

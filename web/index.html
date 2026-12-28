@@ -474,6 +474,18 @@
               <div id="lista" class="lista"></div>
               <p id="vacio" class="vacio" hidden></p>
               <button id="mas" class="boton-sec mas" hidden>Mehr laden</button>
+              <!-- Lo que entró seguramente de rebote, plegado. Se pide al abrirlo
+                   (`cargarDudosas()`). -->
+              <details id="dudosas" class="prospeccion-apartado" hidden>
+                <summary id="dudosas-titulo" class="apartado-titulo"></summary>
+                <p class="apartado-pista">Nur über Wörter gefunden, die auf vieles passen
+                   („Schulung“, „Mailserver“ …), und im Text weit weg vom Thema Sicherheit.
+                   Meist ist die Schulung zu einem neuen Programm gemeint. Wenn dich eine
+                   Ausschreibung interessiert, beobachte sie oder gib ihr eine Notiz, dann
+                   rückt sie in die Liste oben.</p>
+                <div id="lista-dudosas" class="lista"></div>
+                <button id="dudosas-mas" class="boton-sec mas" hidden>Mehr laden</button>
+              </details>
             </section>
 
             <!-- Lo nuevo de un vistazo: el mismo resumen que sale al abrir, para cualquier
@@ -746,7 +758,6 @@
               <!-- Hay una lista nueva de términos del equipo y no se ha aplicado sola porque
                    estos términos los has cambiado tú: aquí se decide. Lo pinta
                    `pintarAvisoEquipo` (ver radar/perfiles_equipo.py). -->
-              <div class="aviso-equipo" id="aviso-equipo" role="status" hidden></div>
               <div class="consejos" id="consejos"></div>
               <div id="lista-perfiles"></div>
               <!-- Lo parecido que no entra (ver radar/sugerencias.py). Con un botón y no al

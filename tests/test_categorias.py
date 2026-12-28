@@ -144,6 +144,31 @@ class TestClasificacionEnLaPasada(Base):
         matching.reevaluar(self.con, self.perfiles)
         self.assertEqual(self.temas_de(lic), [categorias.RESTO])
 
+    def test_si_solo_cambian_los_terminos_se_conservan_las_de_antes(self):
+        """Clasificar es lo más caro de la pasada, y no depende de los términos."""
+        igual, cambiada = self.guardar(1), self.guardar(2)
+        matching.reevaluar(self.con, self.perfiles, incremental=True)
+        self.con.execute("UPDATE categorias SET categoria = 'ia'")
+        self.guardar(2, objeto="Erneuerung der zentralen Firewall")
+        nueva = self.guardar(3, objeto="Beratung zur Cybersicherheit")
+        otros = [matching.Perfil(nombre="Prueba", terminos_fuertes=["marktplatz"]).preparar()]
+        stats = matching.reevaluar(self.con, otros, incremental=True)
+        self.assertTrue(stats["completa"], "los términos sí se vuelven a aplicar a todo")
+        self.assertEqual(stats["creados"], 1)
+        self.assertEqual(self.temas_de(igual), ["ia"], "no ha cambiado: no se recalcula")
+        self.assertEqual(self.temas_de(cambiada), ["ciberseguridad"])
+        self.assertEqual(self.temas_de(nueva), ["ciberseguridad"])
+
+    def test_y_si_tambien_cambian_las_reglas_se_rehacen_todas(self):
+        lic = self.guardar(1)
+        matching.reevaluar(self.con, self.perfiles, incremental=True)
+        self.con.execute("UPDATE categorias SET categoria = 'ia'")
+        db.escribir_preferencia(self.con, categorias.CLAVE_VERSION, "0")
+        otros = [matching.Perfil(nombre="Prueba", terminos_fuertes=["smishing"]).preparar()]
+        matching.reevaluar(self.con, otros, incremental=True)
+        self.assertEqual(self.temas_de(lic), [categorias.RESTO])
+        self.assertTrue(categorias.al_dia(self.con))
+
     def test_una_base_nueva_queda_al_dia_sin_otra_pasada(self):
         """La primera carga lo clasifica todo en la incremental; si no lo apuntara, el
         final de la carga repetiría el trabajo con otra pasada completa."""
