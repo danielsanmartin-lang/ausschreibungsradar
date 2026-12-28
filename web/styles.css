@@ -507,8 +507,22 @@ html.nativa .lateral-nombre { display: none; }
   color: var(--texto-ter);
   line-height: 1.4;
 }
-.estado span:empty { display: none; }
-#ultima-busqueda { color: var(--texto-sec); }
+.estado > :empty { display: none; }
+/* Un botón que se lee como el resto del estado: el subrayado es lo que dice que se pulsa. */
+.ultima-busqueda {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--texto-sec);
+  text-decoration: underline;
+  text-decoration-color: var(--borde-fuerte);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.ultima-busqueda:hover { color: var(--texto); text-decoration-color: currentColor; }
 .tema-rapido {
   flex: none;
   display: inline-flex;
@@ -1137,6 +1151,35 @@ progress {
    preferible a inventarse un porcentaje. */
 progress:not([value]) { opacity: .7; }
 
+/* Las fuentes que se descargan a la vez: nombre, cómo va y su barra. La que ha terminado
+   se queda, apagada: así se ve lo que falta sin que la lista cambie de altura. */
+.fuentes {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-2);
+  font-size: var(--txt-sm);
+  text-align: left;
+  list-style: none;
+}
+.fuente-fila {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px var(--e-3);
+}
+.fuente-nombre { color: var(--texto); }
+.fuente-detalle {
+  color: var(--texto-sec);
+  font-variant-numeric: tabular-nums;
+}
+.fuente-fila progress { flex-basis: 100%; }
+.fuente-fila[data-estado="bien"] .fuente-nombre { color: var(--texto-sec); }
+.fuente-fila[data-estado="bien"] .fuente-detalle { color: var(--verde); }
+.fuente-fila[data-estado="error"] .fuente-detalle { color: var(--rojo); }
+
 /* --- La tarjeta ------------------------------------------------------------
  *
  * Una fila de lista como las de Zepo Desk: sin caja, con el fondo que aparece al pasar
@@ -1708,6 +1751,8 @@ summary.apartado-titulo { cursor: pointer; }
   gap: 2px;
 }
 .adjudicadas-caja .boton-pri { align-self: flex-end; min-width: 96px; }
+.adjudicadas-caja .resumen { margin-bottom: 0; }
+.adjudicadas-caja .resumen + .pista { margin-top: var(--e-3); }
 
 .panel-fondo {
   position: fixed;
@@ -2167,6 +2212,17 @@ summary.apartado-titulo { cursor: pointer; }
 .resumen-perfiles li strong { font-variant-numeric: tabular-nums; font-weight: 600; }
 .resumen-perfiles li.cero { color: var(--texto-ter); }
 .resumen-temas { line-height: 1.5; }
+.resumen-publicacion { padding-top: var(--e-2); border-top: 1px solid var(--borde); }
+.resumen-fuentes { list-style: none; margin: var(--e-1) 0 0; padding: 0; }
+.resumen-fuentes li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--e-3);
+  padding: 2px 0;
+  font-size: var(--txt-sm);
+  color: var(--texto-sec);
+}
+.resumen-fuentes li span:last-child { font-variant-numeric: tabular-nums; text-align: right; }
 .resumen-fallos { font-size: var(--txt-md); color: var(--ambar); line-height: 1.5; }
 .resumen-version-pie { margin-top: var(--e-4); }
 

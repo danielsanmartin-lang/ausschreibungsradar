@@ -220,6 +220,25 @@ function fmtFechaHora(iso) {
   });
 }
 
+// «heute um 03:00 Uhr», «gestern um 20:02 Uhr», «am 24. Dez. um 02:10 Uhr»: para lo que
+// acaba de pasar, que con la fecha entera obliga a pensar qué día es hoy. De lo que solo
+// se sabe el día, sin hora.
+function fmtCuando(iso, ahora = new Date()) {
+  const soloDia = /^\d{4}-\d{2}-\d{2}$/.test(iso || '');
+  const d = new Date(soloDia ? `${iso}T00:00` : iso);
+  if (!iso || isNaN(d)) return '';
+  const medianoche = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate());
+  // Redondeado: el día del cambio de hora tiene 23 o 25 horas.
+  const dias = Math.round((medianoche(ahora) - medianoche(d)) / 864e5);
+  const fecha = { day: 'numeric', month: 'short' };
+  if (d.getFullYear() !== ahora.getFullYear()) fecha.year = 'numeric';
+  const dia = dias === 0 ? 'heute' : dias === 1 ? 'gestern'
+    : 'am ' + d.toLocaleDateString('de-DE', fecha);
+  if (soloDia) return dia;
+  const hora = d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  return `${dia} um ${hora} Uhr`;
+}
+
 // "57 von 668 Treffern" en lugar de "57 Ausschreibungen": responde solo a la pregunta
 // de por qué no salen todas. Aparte de `cargarLista` porque el triaje en su sitio
 // (`aplicarTriajeEnListas`) lo rehace sin volver a pedir la lista.

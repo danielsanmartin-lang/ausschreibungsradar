@@ -503,6 +503,13 @@ def parsear_release(payload: dict, **extra) -> Licitacion | None:
     )
 
 
+# Cómo se reparte el rato que lleva un día entre bajar sus dos ficheros y leerlos, y lo que
+# pesan los de un día laborable (diciembre de 2026). El servicio no dice el tamaño de lo que
+# manda, y con esto se puede decir cuánto queda.
+PARTE_DESCARGA = {"ocds": 0.2, "eforms": 0.4}
+BYTES_TIPICOS = {"ocds": 1_700_000, "eforms": 4_500_000}
+
+
 class FuenteOeffentlicheVergabe:
     """Conector del Bekanntmachungsservice.
 
@@ -532,6 +539,8 @@ class FuenteOeffentlicheVergabe:
         self._hoy = hoy
         self._cursor_nuevo: str | None = None
         self._ultimo_publicado: str | None = None
+        # En la búsqueda de cada día, cuántos días van y cuántos son.
+        self._dias: tuple[int, int] | None = None
 
     # -- utilidades -------------------------------------------------------------------
 
@@ -559,6 +568,13 @@ class FuenteOeffentlicheVergabe:
     def _url(self, parametro: str, valor: str) -> str:
         return f"{BASE}?{parametro}={valor}"
 
+    def _avance(self, del_dia: float, formato: str | None = None) -> None:
+        """`del_dia`, de 0 a 1, es lo hecho del día en curso; `formato`, lo que se baja."""
+        if self._dias:
+            van, son = self._dias
+            progreso.avance(van + del_dia, son, parte=PARTE_DESCARGA.get(formato, 0.0),
+                            bytes_tipicos=BYTES_TIPICOS.get(formato, 0))
+
     def _traer(self, parametro: str, valor: str, formato: str) -> Path:
         """Descarga un tramo y lo deja en la caché. Todo lo descargable está cerrado.
 
@@ -570,6 +586,7 @@ class FuenteOeffentlicheVergabe:
         # enseñando «fichero 1398 de 1398» al 100% durante toda la descarga siguiente,
         # que desde fuera se ve igual que una aplicación colgada.
         progreso.subtarea(0, 0)
+        self._avance(PARTE_DESCARGA["ocds"] if formato == "eforms" else 0.0, formato)
         net.descargar_a_fichero(self._url(parametro, valor), destino,
                                 cabeceras={"Accept": ACEPTA[formato]})
         return destino
@@ -612,8 +629,10 @@ class FuenteOeffentlicheVergabe:
                 # huella «correcta» según esa versión vieja: no se volvería a corregir.
                 nombres = sorted(n for n in zf.namelist() if n.lower().endswith(".json"))
                 progreso.subtarea(0, len(nombres))
+                bajado = sum(PARTE_DESCARGA.values())
                 for i, nombre in enumerate(nombres, 1):
                     progreso.subtarea(i, len(nombres))
+                    self._avance(bajado + (1 - bajado) * i / len(nombres))
                     try:
                         payload = json.loads(zf.read(nombre))
                     except (json.JSONDecodeError, KeyError) as exc:
@@ -650,7 +669,10 @@ class FuenteOeffentlicheVergabe:
 
         dia = desde
         while dia <= ultimo:
-            progreso.tarea(f"Neues vom {dia.isoformat()}")
+            van, son = (dia - desde).days, (ultimo - desde).days + 1
+            self._dias = van, son
+            progreso.tarea(f"Neues vom {dia.isoformat()}",
+                           f"Tag {van + 1} von {son}" if son > 1 else "")
             yield from self._tramo("pubDay", dia.isoformat())
             self._cursor_nuevo = dia.isoformat()
             dia += timedelta(days=1)

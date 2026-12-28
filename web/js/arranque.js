@@ -236,8 +236,11 @@ function senalDeVida(quien, huella) {
 // una descarga clavada parecería viva para siempre.
 function huellaDetalle(det) {
   if (!det) return '';
+  // Con varias a la vez, los campos de arriba son los de una sola: si esa se para y las
+  // demás siguen, no está colgada.
+  const fuentes = (det.fuentes || []).map((f) => [f.estado, f.fase, f.bytes, f.fichas]);
   return [det.etapa, det.fuente, det.tarea, det.fase, det.bytes, det.paginas,
-          det.fichas, det.subtarea].join('·');
+          det.fichas, det.subtarea, ...fuentes].join('·');
 }
 
 // Por reloj y no por los tics de ningún vigilante: si lo que falla es el propio
@@ -274,8 +277,8 @@ function pintarArranque(det) {
   }
   $('arranque-frase').textContent = fraseProgreso(det);
   barraProgreso($('arranque-barra'), det);
-  $('arranque-tiempo').textContent =
-    det && det.segundos ? `Läuft seit ${fmtDuracion(det.segundos)}.` : '';
+  pintarFuentes($('arranque-fuentes'), $('arranque-barra'), det);
+  $('arranque-tiempo').textContent = fraseTiempo(det);
 }
 
 function buscadoHaceMenosDe(iso, minutos) {
@@ -438,21 +441,30 @@ function avisarIcono(n) {
 // temporizadores de una página que no se ve. Aquí solo se está atento a dos cosas:
 //   - si hay una búsqueda en marcha que nadie está vigilando —la ha lanzado el servidor,
 //     la tarea de las mañanas o `start.command`—, se vigila, para que la cabecera cuente
-//     cómo va y al terminar salga «Abruf fertig: N neue Ausschreibungen»;
+//     cómo va y al terminar salga «Abruf fertig: N neue Ausschreibungen». Si ha empezado y
+//     terminado entre dos miradas, se cuenta igual;
 //   - cada pocos minutos se refrescan las cifras y el número del icono.
 // Nada de esto corre con la pantalla de arranque delante: ahí ya se está esperando.
 const SEGUNDOS_ENTRE_MIRADAS = 60;
 const MIRADAS_POR_REFRESCO = 5;
 let miradas = 0;
-setInterval(async () => {
+async function mirarSiHaBuscado() {
   if (enArranque || vigilancia) return;
   const d = await estadoBusqueda();
   if (d && d.en_marcha) {
     vigilarBusqueda();
     return;
   }
+  if (d && d.ultima_busqueda) {
+    if (busquedaAtendida === null) busquedaAtendida = d.ultima_busqueda;
+    if (d.ultima_busqueda !== busquedaAtendida) {
+      await trasLaBusqueda(d.ultima_busqueda);
+      return;
+    }
+  }
   if (++miradas % MIRADAS_POR_REFRESCO === 0) cargarResumen();
-}, SEGUNDOS_ENTRE_MIRADAS * 1000);
+}
+setInterval(mirarSiHaBuscado, SEGUNDOS_ENTRE_MIRADAS * 1000);
 
 // Lo llama la ventana de macOS al pulsar el aviso de «N neue Ausschreibungen»: la
 // Bandeja con solo lo nuevo, que es lo que el aviso acaba de contar.
@@ -697,7 +709,8 @@ async function mostrarResumenArranque(n, conLicitaciones) {
   if (n && n.actualizada) $('novedades-sub').textContent = subtituloNovedades(n, false);
   $('arranque-titulo').textContent = primeraVez ? 'Dein Radar ist startklar' : 'Alles bereit';
   // Fuera lo que era del progreso: dejarlo vacío seguiría ocupando su hueco.
-  for (const id of ['arranque-frase', 'arranque-barra', 'arranque-tiempo', 'arranque-explica']) {
+  for (const id of ['arranque-frase', 'arranque-barra', 'arranque-fuentes', 'arranque-tiempo',
+                    'arranque-explica']) {
     $(id).hidden = true;
   }
   $('arranque-colgado').hidden = true;

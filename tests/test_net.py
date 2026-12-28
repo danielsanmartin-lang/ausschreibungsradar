@@ -25,6 +25,7 @@ import io
 import json
 import ssl
 import tempfile
+import threading
 import unittest
 import urllib.error
 import urllib.request
@@ -416,6 +417,22 @@ class TestCuerpoDelError(unittest.TestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         return Path(d.name) / "x.zip"
+
+
+class TestGanchoAntesDeLaRed(unittest.TestCase):
+    def test_solo_se_ejecuta_en_el_hilo_que_lo_puso(self):
+        """Guarda en la base, y la conexión de SQLite es del hilo principal: con varias
+        fuentes a la vez, las que descargan son otras."""
+        llamadas = []
+        with mock.patch.object(net.urllib.request, "urlopen", return_value="ok"), \
+             mock.patch.object(net, "contexto_ssl"), \
+             net.antes_de_cada_descarga(lambda: llamadas.append(threading.get_ident())):
+            otro = threading.Thread(target=net._abrir, args=(None, 1))
+            otro.start()
+            otro.join()
+            self.assertEqual(llamadas, [])
+            net._abrir(None, 1)
+        self.assertEqual(llamadas, [threading.get_ident()])
 
 
 if __name__ == "__main__":

@@ -345,11 +345,15 @@ class FuenteUSP(FuentePorTerminos):
     # Alguna ficha aparece con fecha de unos días antes.
     solape = 7
     pausa_ficha = 0.4
+    coste_busqueda = 1.1
+    coste_ficha = 0.65
 
     def _buscar(self, desde: date, hasta: date) -> dict[str, list]:
         encontrados: dict[str, list] = {}
         for n, termino in enumerate(self.terminos, 1):
-            progreso.tarea(f"{self.titulo}, Suchbegriff {n} von {len(self.terminos)}")
+            corta = f"Suchbegriff {n} von {len(self.terminos)}"
+            progreso.tarea(f"{self.titulo}, {corta}", corta)
+            self._avance_busqueda(n, len(self.terminos), len(encontrados))
             if n > 1:
                 time.sleep(PAUSA_BUSQUEDA)
             inicio = 0

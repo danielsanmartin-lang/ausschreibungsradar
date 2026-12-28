@@ -145,6 +145,12 @@ $('terminada-ver').addEventListener('click', () => {
   mostrarVista('resumen');
 });
 $('terminada-cerrar').addEventListener('click', () => { $('busqueda-terminada').hidden = true; });
+$('ultima-busqueda').addEventListener('click', abrirVentanaBusqueda);
+$('ventana-busqueda-cerrar').addEventListener('click', cerrarVentanaBusqueda);
+// Pulsando fuera de la caja también se cierra: no hay nada que confirmar.
+$('ventana-busqueda').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) cerrarVentanaBusqueda();
+});
 $('buscar-sugerencias').addEventListener('click', () => cargarSugerencias());
 $('previsualizar').addEventListener('click', () => previsualizarAjustes());
 $('auto-intervalo').addEventListener('change', (e) =>
@@ -201,12 +207,14 @@ $('tab-novedades').addEventListener('click', async () => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     // Escribiendo una nota, Escape sale del campo (y se guarda al salir) en vez de
-    // cerrar la ficha; con el aviso de adjudicaciones delante, es de ese aviso.
+    // cerrar la ficha; con el aviso de adjudicaciones delante, es de ese aviso. Y con la
+    // ventana de la última búsqueda, la cierra a ella y no a la ficha de debajo.
     const t = e.target;
     if (t && (t.tagName === 'TEXTAREA' || t.isContentEditable)) {
       t.blur();
     } else if (!$('adjudicadas') || $('adjudicadas').hidden) {
-      cerrarCajon();
+      if ($('ventana-busqueda').hidden) cerrarCajon();
+      else cerrarVentanaBusqueda();
     }
   }
   // ⌘[ es «Atrás» en todas las apps de Mac. En la ventana nativa lo sirve el menú Ver
@@ -224,7 +232,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   // ↑ / ↓ (y j / k) para recorrer la lista de licitaciones con la ficha al lado.
-  if (!enArranque && (!$('adjudicadas') || $('adjudicadas').hidden)
+  if (!enArranque && (!$('adjudicadas') || $('adjudicadas').hidden) && $('ventana-busqueda').hidden
       && !e.metaKey && !e.ctrlKey && !e.altKey
       && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'j' || e.key === 'k')) {
     const t = e.target;

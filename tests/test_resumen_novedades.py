@@ -185,6 +185,109 @@ class TestRutas(Base):
         self.assertEqual((codigo, d["ok"]), (200, True))
 
 
+class TestUltimaPublicacion(Base):
+    """Lo más reciente de cada fuente, y si hay algo más que en la búsqueda anterior."""
+
+    def buscar(self, dia, **fuentes):
+        """Una búsqueda a las 10:00 de ese día de diciembre. De cada fuente, su frescura, o
+        cuántas nuevas trajo si no la mide, o None si falló."""
+        inicio, fin = f"2026-12-{dia:02}T10:00:00+00:00", f"2026-12-{dia:02}T10:01:00+00:00"
+        b = db.abrir_busqueda(self.con)
+        for clave, valor in fuentes.items():
+            log = db.abrir_ingest(self.con, clave.replace("__", ":"))
+            db.cerrar_ingest(self.con, log,
+                             frescura=valor if isinstance(valor, str) else None,
+                             nuevos=valor if isinstance(valor, int) else 0,
+                             error="ErrorRed: caída" if valor is None else None)
+            self.con.execute("UPDATE ingest_log SET iniciado_en = ?, terminado_en = ?"
+                             " WHERE id = ?", (inicio, fin, log))
+        db.cerrar_busqueda(self.con, b, "completa")
+        self.con.execute("UPDATE busquedas SET iniciada = ?, terminada = ?"
+                         " WHERE id = (SELECT MAX(id) FROM busquedas)", (inicio, fin))
+        self.con.commit()
+
+    def anuncio(self, fuente, publicado):
+        db.guardar(self.con, Licitacion(fuente=fuente, id_externo=publicado, objeto="Uno",
+                                        fecha_publicacion=publicado))
+
+    def publicacion(self):
+        return {p["fuente"]: p for p in
+                self.resumen("busqueda")["busqueda"]["publicacion"]}
+
+    def test_dice_lo_ultimo_de_cada_fuente_y_en_el_orden_de_siempre(self):
+        self.anuncio("usp", "2026-12-23T00:00:00")
+        self.anuncio("usp", "2026-12-11T00:00:00")
+        self.anuncio("ted:nachbarn", "2026-12-28T00:00:00")
+        self.buscar(28, usp=0, ted__nachbarn=3, oeffentlichevergabe="2026-12-27T12:20:05")
+        lista = self.resumen("busqueda")["busqueda"]["publicacion"]
+        self.assertEqual(
+            [(p["nombre"], p["publicado"], p["nueva"], p["filtrada"]) for p in lista],
+            [("Bekanntmachungsservice", "2026-12-27T12:20:05", True, False),
+             # Sin hora: de estas solo se sabe el día.
+             ("TED (Österreich, Schweiz, Niederlande)", "2026-12-28", True, True),
+             ("USP (Österreich)", "2026-12-23", False, True)])
+
+    def test_distingue_si_hay_algo_mas_que_la_vez_anterior(self):
+        self.buscar(27, oeffentlichevergabe="2026-12-26T09:00:00")
+        self.buscar(28, oeffentlichevergabe="2026-12-26T09:00:00")
+        self.assertFalse(self.publicacion()["oeffentlichevergabe"]["nueva"])
+        self.buscar(29, oeffentlichevergabe="2026-12-28T17:00:00")
+        self.assertTrue(self.publicacion()["oeffentlichevergabe"]["nueva"])
+
+    def test_no_se_compara_con_una_busqueda_que_fallo(self):
+        """La que falló pudo ver la fecha nueva sin llegar a traer nada."""
+        self.buscar(26, oeffentlichevergabe="2026-12-25T09:00:00")
+        self.buscar(27, oeffentlichevergabe="2026-12-26T09:00:00")
+        self.con.execute("UPDATE ingest_log SET ok = 0, error = 'atascada: sin avanzar'"
+                         " WHERE id = (SELECT MAX(id) FROM ingest_log)")
+        self.buscar(28, oeffentlichevergabe="2026-12-26T09:00:00")
+        self.assertTrue(self.publicacion()["oeffentlichevergabe"]["nueva"])
+
+    def test_la_que_falla_y_la_que_no_tiene_nada_no_salen(self):
+        self.buscar(28, oeffentlichevergabe=None, tenderned=0, usp=0)
+        self.anuncio("usp", "2026-12-23T00:00:00")
+        self.assertEqual(list(self.publicacion()), ["usp"])
+
+    def test_solo_en_la_ultima_busqueda(self):
+        """En los periodos de calendario no hay una búsqueda de la que hablar."""
+        self.buscar(28, oeffentlichevergabe="2026-12-27T09:00:07")
+        self.assertIsNone(self.resumen("semana")["busqueda"])
+
+
+class TestCuandoFueLaUltimaBusqueda(Base):
+    """La hora de la barra lateral, que al pulsarla abre el resumen: tienen que coincidir."""
+
+    def ingesta(self, terminado, ok=1):
+        self.con.execute("INSERT INTO ingest_log (fuente, iniciado_en, terminado_en, ok)"
+                         " VALUES ('ted', '2026-12-28T08:00:00+00:00', ?, ?)", (terminado, ok))
+
+    def busqueda(self, terminada, motivo):
+        self.con.execute("INSERT INTO busquedas (iniciada, terminada, id_desde, id_hasta,"
+                         " motivo) VALUES ('2026-12-28T08:00:00+00:00', ?, 0, 0, ?)",
+                         (terminada, motivo))
+
+    def test_sin_ninguna(self):
+        self.assertIsNone(consultas._ultima_busqueda(self.con))
+
+    def test_es_cuando_acaba_la_busqueda_y_no_la_ultima_descarga(self):
+        self.ingesta("2026-12-28T08:26:25+00:00")
+        self.busqueda("2026-12-28T08:28:19+00:00", "completa")
+        self.assertEqual(consultas._ultima_busqueda(self.con), "2026-12-28T08:28:19+00:00")
+        self.assertEqual(self.resumen("busqueda")["busqueda"]["terminada"],
+                         consultas._ultima_busqueda(self.con))
+
+    def test_una_busqueda_en_la_que_fallo_todo_no_cuenta(self):
+        self.ingesta("2026-12-28T08:26:25+00:00")
+        self.ingesta("2026-12-28T10:00:00+00:00", ok=0)
+        self.busqueda("2026-12-28T10:00:01+00:00", "con_errores")
+        self.assertEqual(consultas._ultima_busqueda(self.con), "2026-12-28T08:26:25+00:00")
+
+    def test_sin_la_tabla_de_busquedas_vale_la_descarga(self):
+        """Una base de antes de que se apuntaran las búsquedas."""
+        self.ingesta("2026-08-17T12:15:08+00:00")
+        self.assertEqual(consultas._ultima_busqueda(self.con), "2026-08-17T12:15:08+00:00")
+
+
 class TestExplicarLentitud(unittest.TestCase):
     def test_el_servidor_lento_lo_explica_con_la_velocidad(self):
         texto = busqueda.explicar_lentitud(
@@ -192,9 +295,22 @@ class TestExplicarLentitud(unittest.TestCase):
              "bytes_por_s": 30_000, "paginas": 7},
             (datetime.now(timezone.utc) - timedelta(days=2)).isoformat())
         self.assertIn("Bekanntmachungsservice", texto)
-        self.assertIn("weniger als 0,1 MB/s", texto)
+        self.assertIn("antwortet gerade mit 29 kB/s", texto)
         self.assertIn("mehrere Minuten", texto)
         self.assertIn("2 Tage", texto)
+
+    def test_los_minutos_salen_de_lo_que_pesa_el_fichero(self):
+        """A 177 kB/s, los 9 MB de un día son menos de un minuto; los 140 de un mes, trece."""
+        def texto(**mas):
+            return busqueda.explicar_lentitud({"fuente": "oeffentlichevergabe",
+                "fase": "descargando", "bytes_por_s": 177_000, **mas})
+        self.assertNotIn("mehrere Minuten", texto())
+        self.assertIn("mehrere Minuten", texto(etapas=2))
+
+    def test_lo_lento_de_usp_no_es_culpa_de_su_servidor(self):
+        texto = busqueda.explicar_lentitud({"fuente": "usp", "bytes_por_s": 20_000})
+        self.assertIn("absichtlich", texto)
+        self.assertNotIn("kB/s", texto)
 
     def test_los_reintentos_se_cuentan(self):
         texto = busqueda.explicar_lentitud(

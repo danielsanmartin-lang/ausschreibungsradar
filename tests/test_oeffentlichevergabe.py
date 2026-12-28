@@ -377,6 +377,25 @@ class TestProgreso(BaseTramos):
         self.assertIn((0, 0), llamadas, "se resetea antes de descargar")
         self.assertIn((1, 1), llamadas, "y luego cuenta con total conocido")
 
+    def test_la_busqueda_de_cada_dia_sabe_cuantos_dias_le_quedan(self):
+        """El servicio no dice cuánto pesa lo que manda, pero los días sí se saben."""
+        f = self._fuente(con_eforms=True)
+        with mock.patch.object(progreso, "avance") as avance:
+            self._consumir(f.incremental("2026-09-14"))
+        self.assertEqual(len({c.args[1] for c in avance.call_args_list}), 1, "el total, fijo")
+        hechos = [c.args[0] for c in avance.call_args_list]
+        self.assertEqual(hechos[0], 0)
+        self.assertEqual(hechos, sorted(hechos), "la barra no puede ir hacia atrás")
+        # Mientras baja se cuenta con lo que suele pesar cada fichero.
+        self.assertTrue(any(c.kwargs["parte"] and c.kwargs["bytes_tipicos"]
+                            for c in avance.call_args_list))
+
+    def test_en_la_carga_del_historico_no_se_calcula(self):
+        f = self._fuente()
+        with mock.patch.object(progreso, "avance") as avance:
+            self._consumir(f._tramo("pubMonth", "2026-03"))
+        avance.assert_not_called()
+
 
 class TestCruceDeFormatos(BaseTramos):
     def test_se_cruza_por_nombre_de_fichero(self):

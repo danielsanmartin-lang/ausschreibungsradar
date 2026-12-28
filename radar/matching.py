@@ -829,6 +829,11 @@ def _paginas(con: sqlite3.Connection, completa: bool):
         ultimo = filas[-1]["id"]
 
 
+def terminos_cambiados(con: sqlite3.Connection, perfiles: list[Perfil]) -> bool:
+    """Si la próxima evaluación tendrá que recorrerlo todo (ver `reevaluar`)."""
+    return leer_preferencia(con, CLAVE_HUELLA_PERFILES) != huella_perfiles(solo_activos(perfiles))
+
+
 def huella_perfiles(perfiles: list[Perfil]) -> str:
     """Retrato de los perfiles: si cambia, lo evaluado antes ya no vale.
 
@@ -1103,7 +1108,11 @@ def reevaluar(con: sqlite3.Connection, perfiles: list[Perfil], *,
 
     progreso.fuente(progreso.FUENTE_EVALUANDO)
     progreso.fase("Suchprofile werden angewendet")
+    a_evaluar = con.execute(
+        "SELECT COUNT(*) FROM licitaciones"
+        + ("" if stats["completa"] else " WHERE huella_evaluada IS NOT huella")).fetchone()[0]
     for pagina in _paginas(con, stats["completa"]):
+        progreso.avance(stats["evaluadas"], a_evaluar)
         for fila in pagina:
             stats["evaluadas"] += 1
             progreso.fichas(stats["evaluadas"])

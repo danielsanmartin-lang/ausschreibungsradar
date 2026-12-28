@@ -313,6 +313,7 @@ def clasificar_todo(con: sqlite3.Connection) -> dict:
     # final: eso retenía la escritura el minuto entero y cualquier triaje que se guardara
     # mientras tanto acababa en «database is locked». Ver `matching.reevaluar`.
     vistas = 0
+    a_clasificar = con.execute("SELECT COUNT(*) FROM licitaciones").fetchone()[0]
     ultimo = -1
     while True:
         # Página a página, sin dejar ningún cursor abierto mientras se confirma: ver
@@ -323,6 +324,7 @@ def clasificar_todo(con: sqlite3.Connection) -> dict:
         if not filas:
             break
         ultimo = filas[-1]["id"]
+        progreso.avance(vistas, a_clasificar)
         lote: list[tuple[int, str]] = []
         for fila in filas:
             vistas += 1

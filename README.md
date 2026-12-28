@@ -171,7 +171,9 @@ kommt nur noch Neues dazu. Vier Dinge sind anders als bei den deutschen Daten:
   Schulung zu einem neuen Krankenhaussystem, steht zugeklappt am Ende unter „Fragliche
   Passung“. Es zählt überall mit, und im Excel hat es ein eigenes Blatt.
 - **Überblick:** was seit dem letzten Abruf, der letzten Woche oder dem letzten Monat neu
-  ist.
+  ist. Unten links öffnet ein Klick auf „letzter Abruf“ jederzeit, was der jüngste Abruf
+  gebracht hat, auch wenn ihn die App nebenbei selbst gemacht hat. Dort steht auch die
+  neueste Bekanntmachung je Quelle: So siehst du, warum ein Abruf nichts Neues bringt.
 - **Weitere Ausschreibungen:** alles, was nicht zu deinen Profilen passt, nach Themen
   geordnet (Cybersicherheit, Cloud, KI, Software, Hardware, Netzwerk …).
 - **Dynamische Systeme:** Dynamische Beschaffungssysteme für Cybersicherheit, in die du
@@ -190,6 +192,11 @@ kommt nur noch Neues dazu. Vier Dinge sind anders als bei den deutschen Daten:
 
 Die Listen gibt es als Excel, den Posteingang auch als CSV, Auswertung und Profile als
 PDF.
+
+Beim Abruf werden alle Quellen gleichzeitig geladen. Jede hat ihre eigene Zeile mit Stand und
+geschätzter Restzeit, bei größeren Downloads auch mit der Geschwindigkeit. Darunter steht,
+wie lange der ganze Abruf noch dauert, einschließlich der Auswertung danach. Am längsten
+braucht meist das USP, weil die App dort zwischen zwei Anfragen absichtlich wartet.
 
 ---
 
@@ -319,7 +326,7 @@ veröffentlicht ist, installiert es sich bei allen beim nächsten Öffnen.
    anlegen. Ohne ZIP können sich die Apps in „Programme“ nicht aktualisieren:
 
    ```bash
-   gh release create v2.19.0 "Ausschreibungsradar 2.19.0.zip" --title "v2.19.0 – …" --notes-file notizen.md
+   gh release create v2.20.0 "Ausschreibungsradar 2.20.0.zip" --title "v2.20.0 – …" --notes-file notizen.md
    ```
 
 Die Release-Notes erscheinen nach dem Update in der App, also auf Deutsch und für die
