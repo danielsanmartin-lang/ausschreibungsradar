@@ -123,6 +123,7 @@ def _filtros_bandeja(params: dict) -> dict:
         sda=params.get("sda") or None,
         nivel_admin=params.get("nivel_admin") or None,
         partner=params.get("partner") == "1",
+        dudosas=params.get("dudosas") or None,
         orden=params.get("orden", consultas.ORDEN_POR_DEFECTO),
     )
 
@@ -598,15 +599,10 @@ class Manejador(BaseHTTPRequestHandler):
                 datos = leer_fichero_perfiles()
             except (OSError, ValueError) as exc:
                 return self._error(f"suchprofile.json konnte nicht gelesen werden: {exc}", 500)
-            from .perfiles_equipo import PENDIENTE, Sincronizador
-
             self._json({
                 "perfiles": datos.get("perfiles", []),
                 "ayuda": datos.get("_ayuda", []),
                 "motivos_descarte": list(db.MOTIVOS_DESCARTE),
-                # Hay una lista nueva del equipo y no se ha aplicado sola porque estos
-                # términos son tuyos: la pestaña pregunta.
-                "equipo_pendiente": Sincronizador().situacion() == PENDIENTE,
             })
 
         elif partes.path == "/api/sugerencias-terminos":
@@ -1048,35 +1044,6 @@ class Manejador(BaseHTTPRequestHandler):
                 return self._error("Suchprofil oder Begriffe fehlen.")
             descartar(self.con, nombre, terminos)
             self._json({"ok": True})
-
-        elif partes.path == "/api/perfiles-equipo":
-            # La lista nueva del equipo, cuando no se aplicó sola: verla, usarla o
-            # quedarse con la tuya (ver `perfiles_equipo`).
-            from .matching import cargar_perfiles, previsualizar, reevaluar, validar_perfiles
-            from .perfiles_equipo import Sincronizador
-
-            sinc = Sincronizador()
-            accion = cuerpo.get("accion")
-            del_equipo = sinc.perfiles_del_equipo()
-            if del_equipo is None:
-                return self._error("Es gibt keine Team-Suchprofile, die übernommen werden könnten.")
-            if accion == "previsualizar":
-                return self._json(previsualizar(self.con, validar_perfiles(del_equipo)))
-            if accion == "descartar":
-                sinc.descartar()
-                return self._json({"ok": True})
-            if accion != "aplicar":
-                return self._error("accion muss previsualizar, aplicar oder descartar sein.")
-            try:
-                sinc.aplicar()
-            except OSError as exc:
-                return self._error(f"suchprofile.json konnte nicht geschrieben werden: {exc}", 500)
-            if busqueda.en_marcha() is not None:
-                # Ver el comentario de `/api/perfiles`.
-                return self._json({"ok": True, "pendiente": True})
-            stats = reevaluar(self.con, cargar_perfiles())
-            self._json({"ok": True, "coincidencias": stats["matches"],
-                        "por_perfil": stats["por_perfil"]})
 
         elif partes.path == "/api/perfiles":
             from .matching import guardar_perfiles, previsualizar, reevaluar, validar_perfiles

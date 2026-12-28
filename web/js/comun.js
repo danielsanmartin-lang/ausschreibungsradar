@@ -4,6 +4,10 @@ const POR_PAGINA = 100;
 let offset = 0;
 let ultimoTotal = 0;
 let ultimoTotalSinFiltros = 0;
+// Las de «Fragliche Passung», al final de la Bandeja: cuántas hay con los filtros de ahora
+// (van contadas en `ultimoTotal`) y cuántas se han pedido ya.
+let dudosasTotal = 0;
+let dudosasOffset = 0;
 
 const $ = (id) => document.getElementById(id);
 
@@ -224,6 +228,14 @@ function pintarContador() {
   $('contador').textContent = ultimoTotal === ultimoTotalSinFiltros
     ? `${totalTxt} Treffer`
     : `${totalTxt} von ${ultimoTotalSinFiltros.toLocaleString(LOC)} Treffern`;
+  if (!dudosasTotal) return;
+  // Van plegadas al final: sin decirlo aquí, la cifra no cuadraría con lo que se ve.
+  $('contador').appendChild(document.createTextNode(', davon '));
+  const b = crear('button', 'quitar-filtros', `${dudosasTotal.toLocaleString(LOC)} mit fraglicher Passung`);
+  b.type = 'button';
+  b.title = 'Am Ende der Liste zeigen';
+  b.addEventListener('click', verDudosas);
+  $('contador').appendChild(b);
 }
 
 function filtros() {

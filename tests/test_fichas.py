@@ -357,6 +357,90 @@ class TestListaYFichaCuadran(Base):
         self.assertEqual(f["cifras"]["ganados"], 5)
         self.assertEqual(f["empresa"], "Technik Verbund GmbH (TVG)")
 
+    def empresas(self) -> dict:
+        """{empresa: (contratos, NIF)} de la lista, que tienen que ser los de cada ficha."""
+        lista = {e["empresa"]: (e["contratos"], e["nifs"])
+                 for e in consultas.adjudicatarios(self.con, limite=50)["items"]}
+        for nombre, suyo in lista.items():
+            f = consultas.ficha_competidor(self.con, nombre)
+            self.assertEqual((f["cifras"]["ganados"], f["nifs"]), suyo, nombre)
+        return lista
+
+    def test_ted_no_da_los_numeros_en_el_orden_de_los_nombres(self):
+        """Emparejados por posición, Adesso llevaba el número de DCCS y las dos salían como
+        una sola empresa. Encadenadas, 154 acabaron con el nombre de una de ellas."""
+        self.alta("a", adjudicatario="Adesso Austria GmbH", nif_adjudicatario="ATU11111111")
+        self.alta("b", adjudicatario="DCCS GmbH", nif_adjudicatario="ATU22222222")
+        self.alta("c", adjudicatario="Adesso Austria GmbH · DCCS GmbH",
+                  nif_adjudicatario="ATU22222222 · ATU11111111")
+        self.con.execute("UPDATE licitaciones SET fuente = 'ted:nachbarn'")
+        self.con.commit()
+        self.assertEqual(self.empresas(), {"Adesso Austria GmbH": (2, ["ATU11111111"]),
+                                           "DCCS GmbH": (2, ["ATU22222222"])})
+
+    def test_el_servicio_aleman_si_los_da_en_orden(self):
+        # El número de Beta solo está en el anuncio que ganó con Alfa, y junta sus dos nombres.
+        self.alta("a", adjudicatario="Alfa GmbH · Beta Systemhaus GmbH",
+                  nif_adjudicatario="DE111111111 · DE222222222")
+        self.alta("b", adjudicatario="Beta GmbH", nif_adjudicatario="DE222222222")
+        self.con.execute("UPDATE licitaciones SET fuente = 'oeffentlichevergabe'")
+        self.con.commit()
+        self.assertEqual(self.empresas(), {"Alfa GmbH": (1, ["DE111111111"]),
+                                           "Beta Systemhaus GmbH": (2, ["DE222222222"])})
+
+    def test_un_numero_mal_escrito_no_junta_dos_empresas(self):
+        for i in range(3):
+            self.alta(f"sva-{i}", adjudicatario="SVA GmbH", nif_adjudicatario="DE111111111")
+        self.alta("sva-mal", adjudicatario="SVA GmbH", nif_adjudicatario="DE222222222")
+        for i in range(2):
+            self.alta(f"v7-{i}", adjudicatario="virtual7 GmbH", nif_adjudicatario="DE222222222")
+        self.assertEqual(self.empresas(), {"SVA GmbH": (4, ["DE111111111"]),
+                                           "virtual7 GmbH": (2, ["DE222222222"])})
+
+    def test_el_numero_junta_a_la_que_cambia_de_nombre_y_a_las_filiales(self):
+        for i in range(3):
+            self.alta(f"atos-{i}", adjudicatario="Atos GmbH", nif_adjudicatario="DE111111111")
+        self.alta("eviden", adjudicatario="Eviden Germany GmbH", nif_adjudicatario="DE111111111")
+        # Bechtle tiene un número por sede: el de Bonn es minoría entre los suyos.
+        for i in range(3):
+            self.alta(f"b-{i}", adjudicatario="Bechtle GmbH", nif_adjudicatario="DE333333333")
+        self.alta("b-bonn", adjudicatario="Bechtle GmbH", nif_adjudicatario="DE444444444")
+        for i in range(2):
+            self.alta(f"bonn-{i}", adjudicatario="Bechtle Bonn GmbH",
+                      nif_adjudicatario="DE444444444")
+        self.assertEqual(self.empresas(), {
+            "Eviden Germany GmbH": (4, ["DE111111111"]),
+            "Bechtle Bonn GmbH": (6, ["DE333333333", "DE444444444"])})
+
+    def test_se_encuentra_y_se_reconoce_por_su_otro_nombre(self):
+        """Cancom salía como «Kapsch BusinessCom GmbH», y buscando «cancom» no salía. El
+        título no se cambia: las estrellas y los partners se guardan por él."""
+        for i in range(3):
+            self.alta(f"c-{i}", adjudicatario="CANCOM GmbH", nif_adjudicatario="DE111111111")
+        self.alta("c-ag", adjudicatario="CANCOM Public", nif_adjudicatario="DE111111111")
+        self.alta("k", adjudicatario="Kapsch BusinessCom GmbH", nif_adjudicatario="DE111111111")
+        self.alta("otra", adjudicatario="Acme GmbH")
+
+        def buscar(q):
+            d = consultas.adjudicatarios(self.con, q=q)
+            return d["distintos"], [(e["empresa"], e["conocida_por"], e["contratos"])
+                                    for e in d["items"]]
+        kapsch = "Kapsch BusinessCom GmbH"
+        self.assertEqual(buscar(None), (2, [(kapsch, "CANCOM GmbH", 5), ("Acme GmbH", None, 1)]))
+        self.assertEqual(buscar("cancom"), (2, [(kapsch, "CANCOM GmbH", 5)]))
+        self.assertEqual(buscar("kapsch"), (2, [(kapsch, "CANCOM GmbH", 5)]))
+        # Con el nombre por el que se ha encontrado, aunque no sea el más usado.
+        self.assertEqual(buscar("cancom public"), (2, [(kapsch, "CANCOM Public", 5)]))
+        self.assertEqual(consultas.ficha_competidor(self.con, "cancom")["conocida_por"],
+                         "CANCOM GmbH")
+        self.assertEqual(consultas.ficha_competidor(self.con, "Acme GmbH")["conocida_por"], None)
+
+    def test_escrita_de_otra_forma_no_es_otro_nombre(self):
+        for i, n in enumerate(("ACME GMBH", "ACME GMBH", "Acme GmbH & Co. KG")):
+            self.alta(f"a{i}", adjudicatario=n)
+        e, = consultas.adjudicatarios(self.con)["items"]
+        self.assertEqual((e["empresa"], e["conocida_por"]), ("Acme GmbH & Co. KG", None))
+
     def test_no_es_rival_de_si_misma(self):
         self.alta("a", adjudicatario="Technik Verbund GmbH (TVG)",
                   nif_adjudicatario="DE123456789", importe_adjudicacion=1_000.0)

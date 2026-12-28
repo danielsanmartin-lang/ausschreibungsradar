@@ -1027,7 +1027,7 @@ def _bloque_adjudicatarios(con, ambito, desde, hasta) -> dict:
     entrada, params = _entrada_expedientes(ambito)
     filtro, p_rango = _solo_en_rango(ambito, desde, hasta)
     filas = con.execute(
-        f"SELECT {_GRUPO} AS g, l.id, l.fecha_adjudicacion, l.adjudicatario,"
+        f"SELECT {_GRUPO} AS g, l.id, l.fuente, l.fecha_adjudicacion, l.adjudicatario,"
         " l.nif_adjudicatario,"
         " COALESCE(l.importe_adjudicacion, l.importe_referencia) AS importe, l.organo"
         f"{entrada}{filtro} AND l.adjudicatario IS NOT NULL",
@@ -1037,8 +1037,8 @@ def _bloque_adjudicatarios(con, ambito, desde, hasta) -> dict:
     return {
         "expedientes_adjudicados": len({f["g"] for f in filas}),
         "empresas": [
-            {"empresa": e["empresa"], "expedientes": e["contratos"],
-             "importe": e["importe"], "organos": e["organos"]}
+            {"empresa": e["empresa"], "conocida_por": e["conocida_por"],
+             "expedientes": e["contratos"], "importe": e["importe"], "organos": e["organos"]}
             for e in ranking
         ],
         "distintas": distintas,

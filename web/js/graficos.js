@@ -540,6 +540,11 @@ function nombreEmpresa(nombre) {
   }).join(' ');
 }
 
+// Su otro nombre, si se la conoce más por él: el título es la razón social más larga, y
+// Cancom sale como «Kapsch BusinessCom GmbH» (ver `conocida_por` en el servidor).
+const tambienConocida = (e) => (e.conocida_por ? `auch bekannt als „${e.conocida_por}“` : '');
+const empresaConAlias = (e) => [e.empresa, tambienConocida(e)].filter(Boolean).join(' · ');
+
 // La leyenda imita a la marca: un cuadrado para las columnas, un trazo para la línea.
 function leyenda(series) {
   const caja = crear('div', 'leyenda');

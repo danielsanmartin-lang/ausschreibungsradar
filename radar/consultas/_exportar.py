@@ -112,8 +112,10 @@ def prospeccion_excel(con: sqlite3.Connection, *, meses: int = 6, perfil: str | 
 def para_csv(con: sqlite3.Connection, **filtros) -> tuple[list[str], list[list]]:
     filtros.setdefault("limite", 100000)
     datos = bandeja(con, **filtros)
+    # Las dos partes de la lista, en el mismo orden que la pantalla: `sort` es estable.
+    datos["items"].sort(key=lambda it: it["dudosa"])
     columnas = [
-        "perfil", "puntuacion", "estado_revision", "dias_restantes", "organo", "objeto",
+        "perfil", "dudosa", "puntuacion", "estado_revision", "dias_restantes", "organo", "objeto",
         "importe_referencia", "fecha_limite_presentacion", "fecha_publicacion", "estado",
         "procedimiento", "land", "bundesland", "expediente", "cpv", "fuente", "url_detalle", "motivo",
         "adjudicatario", "notas",
@@ -128,7 +130,7 @@ def para_csv(con: sqlite3.Connection, **filtros) -> tuple[list[str], list[list]]
 
 
 _CABECERAS_CSV = {
-    "perfil": "Suchprofil", "puntuacion": "Punkte", "estado_revision": "Bearbeitungsstatus",
+    "perfil": "Suchprofil", "dudosa": "Passung", "puntuacion": "Punkte", "estado_revision": "Bearbeitungsstatus",
     "dias_restantes": "Tage bis Fristende", "organo": "Vergabestelle", "objeto": "Gegenstand",
     "importe_referencia": "Auftragswert (€)", "fecha_limite_presentacion": "Angebotsfrist",
     "fecha_publicacion": "Veröffentlicht am", "estado": "Status",
@@ -137,7 +139,7 @@ _CABECERAS_CSV = {
     "url_detalle": "Bekanntmachung", "motivo": "Warum dieser Treffer",
     "adjudicatario": "Auftragnehmer", "notas": "Notizen",
 }
-_VALORES_CSV = {"estado_revision": _ETIQUETA_REVISION, "estado": _ETIQUETA_ESTADO,
+_VALORES_CSV = {"dudosa": {True: "fraglich", False: ""}, "estado_revision": _ETIQUETA_REVISION, "estado": _ETIQUETA_ESTADO,
                 "fuente": FUENTES_BANDEJA, "land": paises.PAISES}
 
 
@@ -211,13 +213,17 @@ def _fila_bandeja_excel(it: dict) -> list:
 
 
 def bandeja_excel(con: sqlite3.Connection, **filtros) -> bytes:
-    """Exporta la Bandeja con los mismos filtros aplicados en un `.xlsx` nativo."""
+    """Exporta la Bandeja con los mismos filtros aplicados en un `.xlsx` nativo: la lista en
+    una hoja y las dudosas en otra, como en pantalla. Entre las dos están todas."""
     from ..excel import Hoja, libro
 
     filtros.setdefault("limite", 100_000)
     datos = bandeja(con, **filtros)
-    return libro([Hoja("Posteingang", _columnas_bandeja_excel(),
-                       [_fila_bandeja_excel(it) for it in datos["items"]])])
+    return libro([
+        Hoja(nombre, _columnas_bandeja_excel(),
+             [_fila_bandeja_excel(it) for it in datos["items"] if it["dudosa"] == dudosa])
+        for nombre, dudosa in (("Posteingang", False), ("Fragliche Passung", True))
+    ])
 
 
 def siguiendo_excel(con: sqlite3.Connection) -> bytes:
@@ -261,12 +267,13 @@ def adjudicatarios_excel(con: sqlite3.Connection, *, ambito: Ambito | None = Non
 
     d = adjudicatarios(con, ambito=ambito, q=q, limite=100_000)
     cols = [
-        Columna("Unternehmen", ancho=46), Columna("Register-Nr.", ancho=16),
+        Columna("Unternehmen", ancho=46), Columna("Auch bekannt als", ancho=30),
+        Columna("Register-Nr.", ancho=16),
         Columna("Aufträge", ENTERO, 11), Columna("Auftragswert (€)", EUROS, 15),
         Columna("Verschiedene Vergabestellen", ENTERO, 14),
     ]
     filas = [
-        [e["empresa"], " · ".join(e.get("nifs") or []),
+        [e["empresa"], e.get("conocida_por"), " · ".join(e.get("nifs") or []),
          e["contratos"], round(e["importe"], 2) if e.get("importe") else None,
          e["organos"]]
         for e in d["items"]

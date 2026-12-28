@@ -61,6 +61,13 @@ $('limpiar-cancelar').addEventListener('click', () => { $('limpiar').hidden = tr
 $('lote-deshacer').addEventListener('click', deshacerLimpieza);
 $('lote-cerrar').addEventListener('click', () => { $('lote-aviso').hidden = true; });
 $('mas').addEventListener('click', () => cargarLista(false));
+$('dudosas-mas').addEventListener('click', () => cargarDudosas(false));
+// El clic llega antes de que se abra o se cierre: es lo que ha elegido quien pulsa, y no lo
+// que se abre solo porque arriba no haya nada.
+$('dudosas-titulo').addEventListener('click', () => { dudosasAbiertas = !$('dudosas').open; });
+$('dudosas').addEventListener('toggle', () => {
+  if ($('dudosas').open && dudosasTotal && !dudosasPedidas) cargarDudosas();
+});
 $('cerrar').addEventListener('click', cerrarCajon);
 $('panel-fondo').addEventListener('click', cerrarCajon);
 for (const b of document.querySelectorAll('.tab[data-vista]')) {
@@ -225,7 +232,9 @@ document.addEventListener('keydown', (e) => {
       return;
     }
     const sec = $('vista-' + vistaActual);
-    const tarjetas = sec ? [...sec.querySelectorAll('.tarjeta[data-id]')] : [];
+    // Las de un apartado plegado no: se saltaría a tarjetas que no se ven.
+    const tarjetas = (sec ? [...sec.querySelectorAll('.tarjeta[data-id]')] : [])
+      .filter((el) => !el.closest('details:not([open])'));
     if (!tarjetas.length) return;
     const paso = (e.key === 'ArrowDown' || e.key === 'j') ? 1 : -1;
     const idx = tarjetas.findIndex((el) => el.classList.contains('seleccionada'));
