@@ -78,6 +78,34 @@ function textoFallos(r) {
     ' Was fehlt, holt der nächste Abruf nach.';
 }
 
+// Lo último que había de cada fuente. Sin esto, una búsqueda en la que no ha entrado nada
+// parece que no se ha hecho.
+function publicacionDe(r) {
+  return (r.busqueda && r.busqueda.publicacion) || [];
+}
+
+function bloquePublicacion(r) {
+  const fuentes = publicacionDe(r);
+  if (!fuentes.length) return null;
+  const caja = crear('div', 'resumen-publicacion');
+  // Al servicio alemán se le pide todo; a las demás fuentes, solo lo nuestro: su última
+  // fecha no dice cuándo publicaron por última vez, y hay que contarlo.
+  const conFiltro = fuentes.some((f) => f.filtrada)
+    ? ' (außerhalb Deutschlands nur IT und deine Suchbegriffe)' : '';
+  caja.appendChild(crear('p', 'pista', (fuentes.some((f) => f.nueva)
+    ? 'Neueste Bekanntmachung je Quelle'
+    : 'Seit dem vorigen Abruf ist nichts dazugekommen. Neueste Bekanntmachung je Quelle') +
+    `${conFiltro}:`));
+  const ul = crear('ul', 'resumen-fuentes');
+  for (const f of fuentes) {
+    const li = crear('li');
+    li.append(crear('span', '', f.nombre), crear('span', '', fmtCuando(f.publicado)));
+    ul.appendChild(li);
+  }
+  caja.appendChild(ul);
+  return caja;
+}
+
 // El bloque con las cifras. `compacto` es para la pantalla de arranque, donde no cabe
 // más que lo esencial; la pestaña añade debajo la lista de expedientes.
 function bloqueResumen(r, { compacto = false } = {}) {
@@ -142,6 +170,9 @@ function bloqueResumen(r, { compacto = false } = {}) {
     : 'Nichts Neues in den IT-Themen unter „Weitere Ausschreibungen“.';
   caja.appendChild(pt);
 
+  const publicacion = bloquePublicacion(r);
+  if (publicacion) caja.appendChild(publicacion);
+
   const fallos = textoFallos(r);
   if (fallos) {
     const pf = document.createElement('p');
@@ -173,9 +204,45 @@ async function avisarBusquedaTerminada() {
       ' unter „Weitere Ausschreibungen“ gibt es Neues';
   }
   if (detalle) detalle += '.';
+  // Sin nada nuevo, por qué: la fuente principal sigue como estaba.
+  const principal = publicacionDe(r).find((f) => f.fuente === 'oeffentlichevergabe');
+  if (!detalle && principal && !principal.nueva) {
+    detalle = `Neueste Bekanntmachung im ${principal.nombre}: ${fmtCuando(principal.publicado)}.`;
+  }
   $('terminada-detalle').textContent = [detalle, textoFallos(r)].filter(Boolean).join(' ');
   $('busqueda-terminada').hidden = false;
   avisarAdjudicaciones();
+}
+
+// La ventana de «letzter Abruf», en la barra lateral: el resumen que salió al abrir, que
+// después de «Weiter» no se podía volver a ver. Se pide cada vez, y si está abierta
+// cuando termina otra búsqueda se repinta (ver `trasLaBusqueda`): nunca enseña una vieja.
+async function pintarVentanaBusqueda() {
+  const partes = [];
+  try {
+    const r = await pedirJSON('/api/resumen-novedades?periodo=busqueda');
+    if (r.error) throw new Error(r.error);
+    partes.push(bloqueResumen(r, { compacto: true }));
+    if (vigilando) {
+      partes.push(crear('p', 'pista',
+        'Gerade läuft ein neuer Abruf. Sobald er fertig ist, steht hier, was er gebracht hat.'));
+    }
+  } catch {
+    partes.push(crear('p', 'vacio', 'Der Überblick konnte nicht geladen werden.'));
+  }
+  $('ventana-busqueda-cuerpo').replaceChildren(...partes);
+}
+
+async function abrirVentanaBusqueda() {
+  if (enArranque) return;
+  await pintarVentanaBusqueda();
+  $('ventana-busqueda').hidden = false;
+  $('ventana-busqueda-cerrar').focus();
+}
+
+function cerrarVentanaBusqueda() {
+  $('ventana-busqueda').hidden = true;
+  $('ultima-busqueda').focus();
 }
 
 function pintarPeriodos() {

@@ -5,13 +5,18 @@ puede traer. La carga inicial pide varios años de golpe: con un solo `try` para
 fallo en uno dejaba sin histórico a los que sí existían.
 """
 
+import signal
+import sqlite3
 import tempfile
+import threading
+import time
 import unittest
 import zipfile
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
-from radar import db, net, pipeline
+from radar import db, net, pipeline, progreso, vigilante
 from radar.matching import Perfil
 from radar.model import Licitacion
 from radar.sources.oeffentlichevergabe import FuenteOeffentlicheVergabe
@@ -217,6 +222,172 @@ class TestConstruirFuentes(unittest.TestCase):
             with self.subTest(nombre=nombre), self.assertRaises(ValueError) as caja:
                 pipeline.construir_fuentes([nombre], self.PERFILES)
             self.assertIn("oeffentlichevergabe", str(caja.exception))
+
+
+class FuenteConGuion:
+    """Trae `n` fichas; antes espera a `espera` y al final avisa en `hecha`."""
+
+    def __init__(self, nombre, n=2, espera=None, falla=None):
+        self.nombre, self.n, self.espera, self.falla = nombre, n, espera, falla
+        self.hecha = threading.Event()
+        self.hilo = None
+
+    def incremental(self, cursor):
+        self.hilo = threading.get_ident()
+        if self.espera is not None and not self.espera.wait(5):
+            raise AssertionError("las fuentes van de una en una")
+        for i in range(self.n):
+            yield Licitacion(fuente=self.nombre, id_externo=str(i),
+                             objeto=f"Concienciación {i}", organo="Órgano")
+        if self.falla:
+            raise self.falla
+        self.hecha.set()
+
+    def cursor_nuevo(self):
+        return f"cursor-{self.nombre}"
+
+
+class TestVariasFuentesALaVez(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.bd = Path(self.dir.name) / "t.db"
+        self.con = db.conectar(self.bd)
+        self.addCleanup(self.con.close)
+
+    def _guardadas(self, fuente):
+        return self.con.execute("SELECT COUNT(*) FROM licitaciones WHERE fuente = ?",
+                                (fuente,)).fetchone()[0]
+
+    def test_una_lenta_no_hace_esperar_a_las_demas(self):
+        """USP tarda más que las otras tres juntas, y se esperaba detrás de ellas."""
+        rapida = FuenteConGuion("rapida")
+        lenta = FuenteConGuion("lenta", espera=rapida.hecha)
+        resumen = pipeline.ingerir(self.con, [lenta, rapida])
+        self.assertEqual(list(resumen), ["lenta", "rapida"], "en el orden en que se piden")
+        self.assertEqual([r["nuevos"] for r in resumen.values()], [2, 2])
+        self.assertNotEqual(lenta.hilo, rapida.hilo)
+
+    def test_la_que_falla_no_se_lleva_a_las_demas(self):
+        rota = FuenteConGuion("rota", falla=net.ErrorRed("caída"))
+        buena = FuenteConGuion("buena", n=3)
+        with self.assertLogs(pipeline.log, "ERROR"):
+            resumen = pipeline.ingerir(self.con, [rota, buena])
+        self.assertEqual(resumen["rota"]["error"], "ErrorRed: caída")
+        self.assertIsNone(resumen["buena"]["error"])
+        self.assertEqual((self._guardadas("rota"), self._guardadas("buena")), (2, 3))
+        # Sin llegar al final no se apunta por dónde va: la próxima vuelve a pedirlo.
+        self.assertIsNone(db.leer_cursor(self.con, "rota"))
+        self.assertEqual(db.leer_cursor(self.con, "buena")["cursor"], "cursor-buena")
+        ok = dict(self.con.execute("SELECT fuente, ok FROM ingest_log").fetchall())
+        self.assertEqual(ok, {"rota": 0, "buena": 1})
+
+    def test_una_ficha_que_no_se_puede_guardar_solo_corta_su_fuente(self):
+        guardar = db.guardar
+
+        def falla_una(con, lic):
+            if lic.fuente == "mala" and lic.id_externo == "1":
+                raise ValueError("ficha imposible")
+            return guardar(con, lic)
+
+        with mock.patch.object(db, "guardar", falla_una), \
+             self.assertLogs(pipeline.log, "ERROR"):
+            resumen = pipeline.ingerir(
+                self.con, [FuenteConGuion("mala", n=900), FuenteConGuion("buena", n=900)])
+        self.assertIn("ficha imposible", resumen["mala"]["error"])
+        self.assertEqual(self._guardadas("mala"), 1)
+        self.assertEqual(self._guardadas("buena"), 900)
+
+    def test_mientras_se_espera_a_la_red_la_base_esta_libre(self):
+        """Lo mismo que `test_cerrojo` comprueba con una sola fuente."""
+        seguir = threading.Event()
+        rapida = FuenteConGuion("rapida")
+        lenta = FuenteConGuion("lenta", espera=seguir)
+        libre = []
+
+        def mirar():
+            rapida.hecha.wait(5)
+            limite = time.monotonic() + 4
+            while time.monotonic() < limite and not libre:
+                otra = sqlite3.connect(str(self.bd), timeout=0, isolation_level=None)
+                try:
+                    otra.execute("BEGIN IMMEDIATE")
+                    if otra.execute("SELECT COUNT(*) FROM licitaciones").fetchone()[0] == 2:
+                        libre.append(True)
+                    otra.execute("ROLLBACK")
+                except sqlite3.OperationalError:
+                    pass
+                finally:
+                    otra.close()
+                time.sleep(0.05)
+            seguir.set()
+
+        h = threading.Thread(target=mirar)
+        h.start()
+        pipeline.ingerir(self.con, [lenta, rapida])
+        h.join()
+        self.assertTrue(libre, "lo de la rápida no se guardó mientras se esperaba a la lenta")
+
+    def test_el_atasco_corta_las_que_quedan_y_guarda_lo_demas(self):
+        nunca = threading.Event()
+        self.addCleanup(nunca.set)
+        clavada = FuenteConGuion("clavada", espera=nunca)
+        buena = FuenteConGuion("buena")
+        principal = threading.get_ident()
+
+        def avisar():
+            buena.hecha.wait(5)
+            time.sleep(0.6)
+            signal.pthread_kill(principal, signal.SIGUSR1)
+
+        def manejador(*_):
+            raise vigilante.Atascada("sin avanzar desde hace 15m 00s")
+
+        previo = signal.signal(signal.SIGUSR1, manejador)
+        self.addCleanup(signal.signal, signal.SIGUSR1, previo)
+        threading.Thread(target=avisar, daemon=True).start()
+        with self.assertLogs(pipeline.log, "ERROR"):
+            resumen = pipeline.ingerir(self.con, [clavada, buena])
+        self.assertTrue(resumen["clavada"]["error"].startswith("atascada"))
+        self.assertIsNone(resumen["buena"]["error"])
+        self.assertEqual(self._guardadas("buena"), 2)
+
+    def test_mientras_se_reagrupa_se_dice_que_se_hace(self):
+        """Era medio minuto con la pantalla parada en la última fuente."""
+        pasos = []
+        with mock.patch.object(pipeline.progreso, "fuente", side_effect=pasos.append):
+            pipeline.ingerir(self.con, [FuenteConGuion("una"), FuenteConGuion("otra")])
+            self.assertEqual(pasos, [progreso.FUENTE_VORGAENGE, progreso.FUENTE_LAUFZEITEN,
+                                     progreso.FUENTE_STATUS])
+            self.assertTrue(set(pasos) <= set(progreso.PASOS_FINALES))
+            pasos.clear()
+            pipeline.ingerir(self.con, [FuenteConGuion("una"), FuenteConGuion("otra")])
+            self.assertEqual(pasos, [], "sin nada nuevo no hay nada que agrupar")
+
+
+class TestFrescuraSinNovedades(unittest.TestCase):
+    """Buscar el anuncio más reciente en la tabla son veinte segundos en la base real."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.con = db.conectar(Path(self.dir.name) / "t.db")
+        self.addCleanup(self.con.close)
+        db.guardar(self.con, Licitacion(fuente="x", id_externo="1", objeto="Uno",
+                                        fecha_publicacion="2026-12-20T10:00:00"))
+
+    def _apuntar(self, frescura, error=None):
+        db.cerrar_ingest(self.con, db.abrir_ingest(self.con, "x"), frescura=frescura, error=error)
+
+    def test_vale_la_que_apunto_la_busqueda_anterior(self):
+        self._apuntar("2026-12-27T12:20:05")
+        self._apuntar(None, error="ErrorRed: caída")
+        self.assertEqual(pipeline._ultimo_guardado(self.con, "x"), "2026-12-27T12:20:05")
+
+    def test_detras_de_una_carga_del_historico_se_mira_en_la_tabla(self):
+        self._apuntar("2026-11-01T12:00:00")
+        self._apuntar(None)
+        self.assertEqual(pipeline._ultimo_guardado(self.con, "x"), "2026-12-20T10:00:00")
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ import hashlib
 import json
 import logging
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -133,25 +134,30 @@ def contexto_ssl() -> ssl.SSLContext:
 # —y con ella el cerrojo de escritura de la base— seguía tomada mientras se esperaba a
 # el fichero siguiente. Un export mensual pesa más de cien megas: en una conexión lenta
 # son minutos en los que nadie podía marcar, descartar ni anotar nada en la bandeja.
+#
+# Con varias fuentes a la vez descargan otros hilos, que no escriben en la base —ni
+# pueden: la conexión es del hilo principal—. Por eso solo se ejecuta en el que lo puso.
 _antes_de_la_red: Callable[[], None] | None = None
+_hilo_del_gancho: int | None = None
 
 
 @contextmanager
 def antes_de_cada_descarga(funcion: Callable[[], None]) -> Iterator[None]:
-    """Ejecuta `funcion` antes de cada petición de red mientras dure el bloque."""
-    global _antes_de_la_red
-    previa = _antes_de_la_red
-    _antes_de_la_red = funcion
+    """Ejecuta `funcion` antes de cada petición de red de este hilo mientras dure el
+    bloque."""
+    global _antes_de_la_red, _hilo_del_gancho
+    previa = (_antes_de_la_red, _hilo_del_gancho)
+    _antes_de_la_red, _hilo_del_gancho = funcion, threading.get_ident()
     try:
         yield
     finally:
-        _antes_de_la_red = previa
+        _antes_de_la_red, _hilo_del_gancho = previa
 
 
 def _abrir(req: urllib.request.Request, timeout: int):
     # Es lo único que llama a `urlopen`, así que vale para todas las fuentes, las
     # descargas a fichero y cada reintento.
-    if _antes_de_la_red is not None:
+    if _antes_de_la_red is not None and threading.get_ident() == _hilo_del_gancho:
         _antes_de_la_red()
     return urllib.request.urlopen(req, timeout=timeout, context=contexto_ssl())
 
@@ -252,12 +258,13 @@ def _leer_contando(resp) -> bytes:
 
     `resp.read()` de una sentada daría el mismo resultado, pero deja el contador
     a cero hasta que termina: justo lo que hace que una descarga lenta parezca
-    un cuelgue. Los trozos de 64 kB no cambian el rendimiento de forma medible
-    en feeds de decenas de MB y sí permiten pintar el avance.
+    un cuelgue. Son de 8 kB y no más: `read` no vuelve hasta llenar el trozo, y a 5 kB/s
+    uno de 64 kB tardaba trece segundos, en los que parecía que no llegaba nada. En
+    descargas de decenas de MB el rendimiento no cambia de forma medible.
     """
     progreso.bytes_totales(_longitud(resp))
     trozos = []
-    while trozo := resp.read(64 << 10):
+    while trozo := resp.read(8 << 10):
         trozos.append(trozo)
         progreso.sumar_bytes(len(trozo))
     return b"".join(trozos)
@@ -445,7 +452,9 @@ def descargar_a_fichero(url: str, destino: Path, *, timeout: int = 600,
                     meta.unlink(missing_ok=True)
                 progreso.bytes_totales(total)
                 with parcial.open(modo) as fh:
-                    while trozo := resp.read(1 << 20):
+                    # De 64 kB y no de un mega: a 30 kB/s un mega son 35 segundos sin que
+                    # se mueva nada en pantalla.
+                    while trozo := resp.read(64 << 10):
                         fh.write(trozo)
                         progreso.sumar_bytes(len(trozo))
             parcial.replace(destino)  # atómico: mismo directorio

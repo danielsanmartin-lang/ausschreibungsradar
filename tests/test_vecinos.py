@@ -239,6 +239,17 @@ class TestFuente(unittest.TestCase):
             self.pedir(lambda: self.fuente().incremental(f.cursor_nuevo()))
             self.assertIn("Schweiz (TED, Land 2 von 3)", [c.args[0] for c in tarea.call_args_list])
 
+    def test_cada_pais_pesa_segun_sus_anuncios(self):
+        """Neerlandia tiene más de la mitad: con un tercio por país, la barra se atascaba."""
+        with mock.patch.object(ted.progreso, "avance") as avance:
+            self.pedir(lambda: self.fuente().incremental(None))
+        partes = [c.args[0] / c.args[1] for c in avance.call_args_list]
+        self.assertEqual(partes, sorted(partes))
+        self.assertEqual(partes[0], 0)
+        total = sum(ted.ANUNCIOS_POR_PAIS.values())
+        self.assertIn(1 - ted.ANUNCIOS_POR_PAIS["NL"] / total, partes)
+        self.assertEqual(set(ted.ANUNCIOS_POR_PAIS), set(paises.ISO3.values()))
+
     def test_despues_solo_los_ultimos_dias(self):
         f = self.fuente()
         self.pedir(lambda: f.incremental(None))

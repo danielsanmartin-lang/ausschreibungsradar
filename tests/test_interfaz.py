@@ -197,7 +197,7 @@ class TestValoresCompartidos(unittest.TestCase):
 # posterior. Si una prueba falla aquí, lo nuevo va en `inicio.js`, o se añade a la lista
 # después de comprobar que solo usa lo que ya está cargado.
 SENTENCIAS_AL_CARGAR = {
-    "arranque.js": ["setInterval(async () => {",
+    "arranque.js": ["setInterval(mirarSiHaBuscado, SEGUNDOS_ENTRE_MIRADAS * 1000);",
                     "window.verNovedades = async () => {",
                     "window.reiniciarServidorYRecargar = reiniciarServidorYRecargar;"],
     "fichas.js": ["$('analitica-pdf').addEventListener('click', () => {",

@@ -28,7 +28,7 @@ import hashlib
 import logging
 import re
 from datetime import date, timedelta
-from typing import Iterator
+from typing import Callable, Iterator
 
 from .. import idiomas, net, progreso
 from ..model import (
@@ -255,8 +255,10 @@ def parsear_aviso(aviso: dict) -> Licitacion | None:
     )
 
 
-def _paginar(consulta: str, campos: list[str]) -> Iterator[dict]:
-    """Los avisos de una consulta, página a página."""
+def _paginar(consulta: str, campos: list[str],
+             avisar: Callable[[int, int], None]) -> Iterator[dict]:
+    """Los avisos de una consulta, página a página. A `avisar` se le dice con cada una
+    cuántos van y cuántos son."""
     # TED no deja pasar de 10.000 «campos por página» (campos × anuncios) y contesta 400.
     por_pagina = min(POR_PAGINA, MAX_CAMPOS_POR_PAGINA // len(campos))
     pagina, traidos = 1, 0
@@ -284,6 +286,7 @@ def _paginar(consulta: str, campos: list[str]) -> Iterator[dict]:
                 )
         if not avisos:
             return
+        avisar(traidos + len(avisos), min(total, MAX_RESULTADOS))
         yield from avisos
         traidos += len(avisos)
         if traidos >= min(total, MAX_RESULTADOS):
@@ -307,7 +310,8 @@ class FuenteTED:
             cpv=self.cpv, terminos=self.terminos, desde=desde, hasta=hasta, pais=self.pais
         )
         log.info("TED: %s", consulta)
-        for aviso in _paginar(consulta, CAMPOS):
+        progreso.avance(0, 1)
+        for aviso in _paginar(consulta, CAMPOS, progreso.avance):
             lic = parsear_aviso(aviso)
             if lic is not None:
                 yield lic
@@ -340,6 +344,10 @@ class FuenteTED:
 # (`pipeline.MESES_HISTORICO`), para que las estadísticas de los cuatro países cubran lo
 # mismo. Medido: unas 60 páginas y dos o tres minutos.
 MESES_VECINOS = 24
+
+# Los anuncios de cada país en esos dos años (28/12/2026). Hasta que no se pregunta por él
+# no se sabe cuántos tiene, y sin esto no se podría decir cuánto queda.
+ANUNCIOS_POR_PAIS = {"AT": 3651, "CH": 2575, "NL": 7688}
 
 # Un importe por debajo de esto es relleno: hay compradores neerlandeses que ponen «1»
 # porque el formulario obliga a escribir algo.
@@ -654,11 +662,19 @@ class FuenteVecinos:
         # Un país cada vez: el tope de 15.000 resultados es por consulta, y así se puede
         # decir por cuál va.
         for n, (iso3, land) in enumerate(ISO3.items(), 1):
-            progreso.tarea(f"{PAISES[land]} (TED, Land {n} von {len(ISO3)}{aviso_espera})")
+            progreso.tarea(f"{PAISES[land]} (TED, Land {n} von {len(ISO3)}{aviso_espera})",
+                           f"{PAISES[land]}{aviso_espera}")
+            antes = sum(ANUNCIOS_POR_PAIS[p] for p in list(ISO3.values())[:n - 1])
+
+            def avisar(van: int, son: int, antes=antes, suyos=ANUNCIOS_POR_PAIS[land]) -> None:
+                progreso.avance(antes + suyos * van / max(son, 1),
+                                sum(ANUNCIOS_POR_PAIS.values()))
+
+            avisar(0, 1)
             consulta = construir_consulta(cpv=self.cpv, terminos=self.terminos,
                                           desde=desde, hasta=hasta, pais=iso3)
             log.info("TED %s: %s", land, consulta)
-            for aviso in _paginar(consulta, CAMPOS_VECINOS):
+            for aviso in _paginar(consulta, CAMPOS_VECINOS, avisar):
                 lic = parsear_vecino(aviso)
                 # Una compra conjunta sale en la consulta de cada país; se queda con el suyo.
                 if lic is not None and lic.land == land:

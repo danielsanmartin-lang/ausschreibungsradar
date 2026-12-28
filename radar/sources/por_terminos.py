@@ -32,6 +32,9 @@ class FuentePorTerminos:
     titulo = ""          # lo que se lee mientras trabaja
     solape = 3           # días que se vuelven a pedir en cada búsqueda
     pausa_ficha = 0.0    # segundos entre fichas
+    # Lo que tarda cada petición, en segundos y medido. Con eso se calcula lo que queda.
+    coste_busqueda = 0.35
+    coste_ficha = 0.35
 
     def __init__(self, terminos: list[str], *, meses_atras: int | None = None,
                  hoy: date | None = None):
@@ -41,6 +44,15 @@ class FuentePorTerminos:
         self.meses_atras = meses_atras or MESES
         self.hoy = hoy or date.today()
         self._cursor_nuevo: str | None = None
+        self._buscado = 0.0
+
+    def _avance_busqueda(self, n: int, total: int, encontrados: int) -> None:
+        """Va por la búsqueda `n` de `total`. Las fichas de lo encontrado hasta ahora ya
+        cuentan como trabajo pendiente: al terminar de buscar hay que pedirlas."""
+        progreso.peticiones_sueltas()
+        self._buscado = total * self.coste_busqueda
+        progreso.avance((n - 1) * self.coste_busqueda,
+                        self._buscado + encontrados * self.coste_ficha)
 
     # Lo que pone cada portal.
     def _buscar(self, desde: date, hasta: date) -> dict[str, object]:
@@ -66,7 +78,10 @@ class FuentePorTerminos:
         log.info("%s: %d Bekanntmachungen seit %s", self.nombre, len(encontrados), desde)
         ilegibles = 0
         for n, (ide, resumen) in enumerate(encontrados.items(), 1):
-            progreso.tarea(f"{self.titulo}, Bekanntmachung {n} von {len(encontrados)}")
+            corta = f"Bekanntmachung {n} von {len(encontrados)}"
+            progreso.tarea(f"{self.titulo}, {corta}", corta)
+            progreso.avance(self._buscado + (n - 1) * self.coste_ficha,
+                            self._buscado + len(encontrados) * self.coste_ficha)
             if self.pausa_ficha and n > 1:
                 time.sleep(self.pausa_ficha)
             try:

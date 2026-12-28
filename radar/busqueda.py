@@ -23,8 +23,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import progreso
-
 from . import rutas
+from .paises import FUENTE_USP
 
 RAIZ = rutas.CODIGO
 CERROJO = rutas.DIR_DATOS / "busqueda.lock"
@@ -217,17 +217,6 @@ def _dias_desde(iso: str | None) -> int | None:
     return (datetime.now(timezone.utc) - cuando).days
 
 
-def _ritmo_legible(bytes_por_s: float) -> str:
-    """Como `progreso._ritmo`, pero sin el «0,0 MB/s» que no dice nada en una frase.
-
-    El corte es el mismo redondeo de `_ritmo`: así, cuando la línea de progreso dice
-    «0,1 MB/s», la explicación de debajo no dice «menos de 0,1».
-    """
-    if round(bytes_por_s / (1024 * 1024), 1) == 0:
-        return "weniger als 0,1 MB/s"
-    return progreso._ritmo(bytes_por_s)
-
-
 def _minutos(segundos: float) -> str:
     n = max(1, round(segundos / 60))
     return "1 Minute" if n == 1 else f"{n} Minuten"
@@ -255,9 +244,9 @@ def explicar_lentitud(det: dict | None, ultima_busqueda: str | None = None) -> s
         )
 
     fuente = det.get("fuente") or ""
-    if fuente.startswith(progreso.FUENTES_EN_LOCAL):
-        return ("Alles ist heruntergeladen: Jetzt wird das Neue mit deinen Suchbegriffen "
-                "abgeglichen, das ist der letzte Schritt.")
+    if fuente in progreso.PASOS_FINALES:
+        return ("Alles ist heruntergeladen, es liegt also nicht an der Verbindung: Jetzt wird "
+                "das Neue mit der Datenbank abgeglichen, das ist der letzte Schritt.")
 
     fase = det.get("fase") or ""
     velocidad = det.get("bytes_por_s") or 0
@@ -266,14 +255,19 @@ def explicar_lentitud(det: dict | None, ultima_busqueda: str | None = None) -> s
         frase = ("Der Bekanntmachungsservice liefert jeden Tag als eine Datei von rund 9 MB "
                  "und jeden Monat der Historie als eine von rund 140 MB")
         if velocidad:
-            frase += f"; sein Server antwortet gerade mit {_ritmo_legible(velocidad)}"
-            if velocidad < 512 * 1024:
+            frase += f"; sein Server antwortet gerade mit {progreso._ritmo(velocidad)}"
+            # Con lo que pesan se sabe lo que tardan. En la carga inicial son los meses.
+            if (140 if det.get("etapas") else 9) * 1024 * 1024 / velocidad >= 120:
                 frase += ", jede Datei dauert also mehrere Minuten"
         partes.append(frase + ".")
+    elif fuente == FUENTE_USP:
+        # Aquí el ritmo no es del servidor: las pausas son nuestras (ver `sources/usp.py`).
+        partes.append("Das österreichische Portal USP wird Begriff für Begriff und absichtlich "
+                      "mit kleinen Pausen abgefragt, deshalb dauert es am längsten.")
     elif velocidad:
         quien = det.get("titulo") or fuente or "Die Quelle"
         partes.append(f"{quien[:1].upper()}{quien[1:]} antwortet mit "
-                      f"{_ritmo_legible(velocidad)}.")
+                      f"{progreso._ritmo(velocidad)}.")
 
     if fase.startswith(progreso.FASES_DE_ESPERA):
         partes.append("Wenn der Server nicht antwortet, wird bis zu 2 Minuten gewartet und "

@@ -33,7 +33,7 @@ from datetime import date
 from pathlib import Path
 
 from radar import categorias, consultas, db, enlaces, pipeline, progreso, rutas, vigilante
-from radar.matching import cargar_perfiles, reevaluar
+from radar.matching import cargar_perfiles, reevaluar, terminos_cambiados
 
 RAIZ = Path(__file__).resolve().parent
 
@@ -190,6 +190,7 @@ def _enlazar_consultas(con) -> None:
     if enlaces.necesita_pasada_completa(con):
         progreso.imprimir("\nMarkterkundungen und Vorinformationen werden mit ihren "
                           "Ausschreibungen verknüpft (nur dieses Mal, ein paar Sekunden) …")
+    progreso.fuente(progreso.FUENTE_ERKUNDUNGEN)
     r = enlaces.actualizar(con)
     if r.get("completo"):
         progreso.imprimir(f"  {_num(r['enlazadas'])} von {_num(r['consultas'])} Markterkundungen "
@@ -290,6 +291,20 @@ def _primera_carga(args) -> int:
     return _aviso_fallidas(fallidas)
 
 
+# Cuánto tardó la última vez lo que va detrás de la descarga: agrupar, evaluar y enlazar. En
+# segundos, y hasta que se haya medido en este equipo, lo que tarda con 588.000 fichas.
+CLAVE_SEGUNDOS_FINALES = "segundos_finales"
+SEGUNDOS_FINALES = 35.0
+# Fichas por segundo cuando hay que recorrerlo todo, medido con esas mismas.
+FICHAS_POR_SEGUNDO = 3_100
+
+
+def _pasadas_completas(con, perfiles) -> int:
+    """Cuántas veces habrá que recorrer la base entera después de descargar: una si han
+    cambiado los términos, otra si han cambiado las reglas de las temáticas."""
+    return int(terminos_cambiados(con, perfiles)) + int(not categorias.al_dia(con))
+
+
 def _ingest(args) -> int:
     if args.primera_carga:
         return _primera_carga(args)
@@ -303,6 +318,12 @@ def _ingest(args) -> int:
         progreso.imprimir(f"Historie für {', '.join(map(str, anios))}. Beim ersten Mal kann das dauern.\n")
 
     con = db.conectar(args.bd)
+    pasadas = _pasadas_completas(con, perfiles)
+    if not anios:
+        fichas = con.execute("SELECT COUNT(*) FROM licitaciones").fetchone()[0]
+        progreso.despues(
+            float(db.leer_preferencia(con, CLAVE_SEGUNDOS_FINALES) or SEGUNDOS_FINALES)
+            + pasadas * fichas / FICHAS_POR_SEGUNDO)
     resumen = pipeline.ingerir(
         con, fuentes, anios=anios, reiniciar_cursor=args.reiniciar_cursor
     )
@@ -311,6 +332,13 @@ def _ingest(args) -> int:
     # fichero releído: si se guardaron términos durante la búsqueda, el servidor no los
     # aplicó para no pisarse con ella (ver `/api/perfiles`), y se aplican aquí.
     _evaluar_perfiles(con, cargar_perfiles(args.perfiles), incremental=True)
+    # Solo de una búsqueda normal: ni la que no trae nada, que no tiene nada que agrupar, ni
+    # la que lo ha recorrido todo dicen lo que tardará la siguiente.
+    tardado = progreso.segundos_finales()
+    if tardado and not anios and not pasadas and any(
+            r["nuevos"] or r["actualizados"] for r in resumen.values()):
+        db.escribir_preferencia(con, CLAVE_SEGUNDOS_FINALES, f"{tardado:.1f}")
+        con.commit()
     return _aviso_fallidas([f for f, r in resumen.items() if r["error"]])
 
 

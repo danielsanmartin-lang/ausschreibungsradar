@@ -172,6 +172,9 @@
       </div>
       <p id="arranque-frase" class="arranque-frase"></p>
       <progress id="arranque-barra" max="100"></progress>
+      <!-- Una línea por fuente mientras se descargan a la vez: `pintarFuentes()`. Sin
+           anunciar: la frase de arriba ya lo resume, y leer cuatro cada segundo cansa. -->
+      <ul id="arranque-fuentes" class="fuentes" aria-live="off" hidden></ul>
       <p id="arranque-tiempo" class="pista"></p>
       <!-- Cuando la búsqueda se alarga. No es una avería —la que lo motivó tardó 1h45
            bajando a 0,05 MB/s y avanzaba todo el rato—, así que no se dice
@@ -197,6 +200,18 @@
         <p id="arranque-colgado-txt" class="pista"></p>
         <button id="arranque-entrar" class="boton-sec">Trotzdem öffnen</button>
       </div>
+    </div>
+  </div>
+
+  <!-- El resumen de la última búsqueda, el mismo que sale al abrir. Se abre al pulsar
+       «letzter Abruf» en la barra lateral y lo rellena `pintarVentanaBusqueda()`. Va antes
+       que los avisos: si coinciden, los avisos quedan encima. -->
+  <div id="ventana-busqueda" class="adjudicadas" role="dialog" aria-modal="true"
+       aria-labelledby="ventana-busqueda-titulo" hidden>
+    <div class="adjudicadas-caja">
+      <h2 id="ventana-busqueda-titulo">Letzter Abruf</h2>
+      <div id="ventana-busqueda-cuerpo"></div>
+      <button id="ventana-busqueda-cerrar" class="boton-pri">Schließen</button>
     </div>
   </div>
 
@@ -284,11 +299,13 @@
         <button class="tab" role="tab" aria-selected="false" aria-controls="vista-versiones"
                 data-vista="versiones"><span class="tab-ico tono-gris"><svg class="ico" aria-hidden="true"><use href="#ico-reloj"/></svg></span><span class="tab-txt">Versionsverlauf</span></button>
         <!-- El estado del radar, que antes ocupaba la cabecera y el pie de página: cuándo
-             fue la última búsqueda (o por dónde va la que está en marcha), cómo fue cada
+             fue la última búsqueda (o por dónde va la que está en marcha; al pulsarlo, qué
+             trajo), cómo fue cada
              fuente y en qué versión estás. -->
         <div class="lateral-estado-fila">
           <div class="estado">
-            <span id="ultima-busqueda"></span>
+            <button id="ultima-busqueda" class="ultima-busqueda" type="button"
+                    title="Zeigen, was der letzte Abruf gebracht hat" aria-haspopup="dialog"></button>
             <span id="salud"></span>
             <span id="version-app"></span>
           </div>
@@ -346,6 +363,7 @@
                 <span id="carga-tarea-txt"></span>
                 <progress id="carga-tarea" max="100"></progress>
               </label>
+              <ul id="carga-fuentes" class="fuentes" aria-live="off" hidden></ul>
             </div>
           </div>
 
@@ -802,6 +820,7 @@
                      aria-live="polite" hidden>
                   <p id="busqueda-frase"></p>
                   <progress id="busqueda-barra" max="100"></progress>
+                  <ul id="busqueda-fuentes" class="fuentes" aria-live="off" hidden></ul>
                 </div>
               </div>
 

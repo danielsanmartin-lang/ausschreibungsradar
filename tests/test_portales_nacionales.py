@@ -226,6 +226,26 @@ class TestCuandoSePregunta(unittest.TestCase):
         self.assertEqual(list(g.incremental(None)), ["ficha"], "una suelta no")
 
 
+class TestCuantoLleva(unittest.TestCase):
+    """De aquí sale el tiempo restante: ninguna de estas dice cuánto pesa lo que manda."""
+
+    def test_las_busquedas_y_despues_las_fichas(self):
+        fila = lambda ide: ["t", "o", "2026-01-01", None, ide, True]
+        respuestas = [{"recordsFiltered": 2, "data": [fila("a"), fila("b")]},
+                      {"recordsFiltered": 0, "data": []}]
+        f = usp.FuenteUSP(["phishing", "dmarc"], hoy=date(2026, 12, 23))
+        with mock.patch.object(net, "descargar_json", side_effect=respuestas), \
+                mock.patch.object(usp.time, "sleep"), \
+                mock.patch.object(f, "_ficha", return_value="ficha"), \
+                mock.patch.object(usp.progreso, "avance") as avance:
+            list(f.incremental(None))
+        partes = [c.args[0] / c.args[1] for c in avance.call_args_list]
+        self.assertEqual(partes[0], 0)
+        self.assertEqual(partes, sorted(partes), "la barra no puede ir hacia atrás")
+        self.assertEqual(len(partes), 4, "dos búsquedas y dos fichas")
+        self.assertLess(partes[-1], 1, "la última ficha todavía se está pidiendo")
+
+
 class TestMismoExpedienteQueTed(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

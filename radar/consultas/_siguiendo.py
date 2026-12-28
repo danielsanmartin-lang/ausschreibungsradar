@@ -117,10 +117,18 @@ def siguiendo(con) -> dict:
 
 
 def _ultima_busqueda(con) -> str | None:
-    """Cuándo terminó la última ingesta que fue bien, para poder mostrarla."""
+    """Cuándo terminó la última búsqueda que fue bien, para poder mostrarla.
+
+    La búsqueda entera, y no la descarga de su última fuente: evaluar los perfiles viene
+    después y puede llevar un par de minutos, y la barra lateral decía 09:26 donde el
+    resumen que se abre al pulsarla dice 09:28. `ingest_log` cubre lo que `busquedas` no
+    tiene: la que acabó con alguna fuente rota y las de antes de que existiera esa tabla.
+    """
     fila = con.execute(
-        """SELECT MAX(terminado_en) AS cuando FROM ingest_log
-            WHERE ok = 1 AND terminado_en IS NOT NULL"""
+        """SELECT MAX(cuando) AS cuando FROM (
+               SELECT MAX(terminado_en) AS cuando FROM ingest_log WHERE ok = 1
+               UNION ALL
+               SELECT MAX(terminada) FROM busquedas WHERE motivo = 'completa')"""
     ).fetchone()
     return fila["cuando"] if fila else None
 

@@ -129,7 +129,11 @@ class FuenteTenderNed(FuentePorTerminos):
 
     def _buscar(self, desde: date, hasta: date) -> dict[str, dict]:
         encontrados: dict[str, dict] = {}
-        for consulta in self._consultas():
+        consultas = self._consultas()
+        for n, consulta in enumerate(consultas, 1):
+            corta = f"Suchanfrage {n} von {len(consultas)}"
+            progreso.tarea(f"{self.titulo}, {corta}", corta)
+            self._avance_busqueda(n, len(consultas), len(encontrados))
             pagina = 0
             while True:
                 progreso.pagina()
