@@ -77,7 +77,7 @@ let fichaActual = null;
 
 function estadoBandeja() {
   return {
-    kpiActivo, cierranEnDias, sinVencidas, soloNovedades, filtroAnalitica,
+    kpiActivo, cierranEnDias, soloNovedades, filtroAnalitica,
     q: $('q').value, perfil: $('perfil').value, estado: $('estado').value,
     land: $('land').value, bundesland: $('bundesland').value, importe_min: $('importe_min').value, orden: $('orden').value,
     vivas: $('vivas').checked, conPlazo: $('con-plazo').checked, mas: valoresMasFiltros(),
@@ -85,7 +85,7 @@ function estadoBandeja() {
 }
 
 function restaurarBandeja(e) {
-  ({ kpiActivo, cierranEnDias, sinVencidas, soloNovedades, filtroAnalitica } = e);
+  ({ kpiActivo, cierranEnDias, soloNovedades, filtroAnalitica } = e);
   $('q').value = e.q;
   $('perfil').value = e.perfil;
   $('estado').value = e.estado;
@@ -352,7 +352,7 @@ function textoCompetenciaPanel(d) {
   return partes.join(' · ');
 }
 
-function pintarLotesPanel(lotes, terminos) {
+function pintarLotesPanel(lotes) {
   const caja = $('p-lotes');
   if (!lotes || !lotes.length) {
     caja.hidden = true;
@@ -364,19 +364,15 @@ function pintarLotesPanel(lotes, terminos) {
   for (const l of lotes) {
     const item = crear('div', `lote-item${l.encaja ? ' encaja' : ''}`);
     const cab = crear('div', 'lote-cab');
-    const titulo = crear('strong', 'lote-titulo');
     const prefijo = l.lote ? `Los ${l.lote}` : 'Los';
-    pintarTextoResaltado(titulo, l.nombre ? `${prefijo} · ${l.nombre}` : prefijo, terminos);
-    cab.appendChild(titulo);
+    cab.appendChild(crear('strong', 'lote-titulo', l.nombre ? `${prefijo} · ${l.nombre}` : prefijo));
     if (l.encaja) cab.appendChild(pildora('Passt', { clase: 'lote-ok' }));
     if (l.importe !== null && l.importe !== undefined) {
       cab.appendChild(crear('span', 'lote-imp', fmtImporte(l.importe)));
     }
     item.appendChild(cab);
     if (l.descripcion && l.descripcion !== l.nombre) {
-      const desc = crear('p', 'lote-desc');
-      pintarTextoResaltado(desc, l.descripcion, terminos);
-      item.appendChild(desc);
+      item.appendChild(crear('p', 'lote-desc', l.descripcion));
     }
     const detalles = [];
     if (l.cpv && l.cpv.length) detalles.push(`CPV ${l.cpv.join(', ')}`);
@@ -567,8 +563,7 @@ async function abrirPanel(id) {
     resPanel.appendChild(kpi);
   }
 
-  const terminos = terminosParaResaltar(d.motivo, consultaActivaVista());
-  pintarTextoResaltado(cont.querySelector('h2'), d.objeto || '(ohne Bezeichnung)', terminos);
+  cont.querySelector('h2').textContent = d.objeto || '(ohne Bezeichnung)';
   const ambitoFicha = d.perfil || !TEMAS.toda_la_it ? '' : 'categoria:' + TEMAS.toda_la_it.clave;
   for (const [k, v] of campos) {
     const dd = cont.querySelector(`dd[data-c="${k}"]`);
@@ -628,7 +623,7 @@ async function abrirPanel(id) {
   if (d.descripcion) {
     const p = document.createElement('p');
     p.className = 'descripcion';
-    pintarTextoResaltado(p, d.descripcion, terminos);
+    p.textContent = d.descripcion;
     $('p-motivo').after(p);
   }
   const cerrada = explicacionLlegoCerrada(d);
@@ -638,7 +633,7 @@ async function abrirPanel(id) {
       `${cerrada.etiqueta}. ${cerrada.largo}`;
   }
 
-  pintarLotesPanel(d.lotes_detalle, terminos);
+  pintarLotesPanel(d.lotes_detalle);
   pintarCriteriosPanel(d.criterios);
   pintarBajasPanel(d.bajas);
   pintarPartnersPanel(d);
@@ -1115,7 +1110,7 @@ async function guardar(id, cambios) {
     d = { error: 'Keine Verbindung zum Radar.' };
   }
   if (r && r.ok && d.ok) return d;
-  avisarLote(`Nicht gespeichert: ${d.error || 'Der Radar hat nicht geantwortet.'}`, false);
+  avisarLote(`Nicht gespeichert: ${d.error || 'Der Radar hat nicht geantwortet.'}`);
   return null;
 }
 

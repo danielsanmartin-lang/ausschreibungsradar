@@ -2,8 +2,9 @@
 
 Lo que se protege: la ventana sale del ritmo con el que el órgano ha licitado lo mismo
 (confianza alta con tres veces regulares, media con dos) o, sin historia, del fin del
-contrato (baja); lo ya renovado no se predice; y el aviso al entrar sale una vez por
-ventana y solo para confianza alta o media.
+contrato (baja); el ritmo no se adelanta a un contrato con años por delante; lo ya
+renovado no se predice; y el aviso al entrar sale una vez por ventana y solo para confianza
+alta o media.
 """
 
 from __future__ import annotations
@@ -46,6 +47,25 @@ class TestPrediccion(unittest.TestCase):
         r = prediccion(e("g", fin="2027-12-31"), {}, set(), HOY)
         self.assertEqual(r["confianza"], BAJA)
         self.assertEqual((r["desde"], r["hasta"]), ("2027-07-04", "2027-11-01"))
+
+    def test_un_contrato_con_anios_por_delante_manda_sobre_el_ritmo(self):
+        """El correo del Bundesbank: adjudicado hasta 2029, y salía con retraso."""
+        historia = {"g": [date(2025, 7, 1), date(2025, 12, 4)]}
+        self.assertTrue(prediccion(e("g"), historia, set(), HOY)["retrasada"])
+        r = prediccion(e("g", fin="2029-06-22"), historia, set(), HOY)
+        self.assertEqual((r["confianza"], r["desde"], r["hasta"], r["retrasada"]),
+                         (BAJA, "2028-12-24", "2029-04-23", False))
+        self.assertIn("ausgeschrieben im Jul 2025 und Dez 2025", r["motivo"])
+        self.assertIn("endet aber erst am 22.06.2029", r["motivo"])
+
+    def test_si_las_dos_ventanas_se_tocan_manda_el_ritmo(self):
+        historia = {"g": [date(2025, 2, 1), date(2026, 2, 1)]}
+        sin_fin = prediccion(e("g"), historia, set(), HOY)
+        # El pliego de un contrato que acaba en mayo saldría entre noviembre y marzo; y uno
+        # ya acabado no retrasa nada.
+        for fin in ("2027-05-25", "2026-06-01"):
+            with self.subTest(fin):
+                self.assertEqual(prediccion(e("g", fin=fin), historia, set(), HOY), sin_fin)
 
     def test_lo_ya_renovado_no_se_predice(self):
         historia = {"g": [date(2024, 3, 1), date(2025, 3, 1)]}

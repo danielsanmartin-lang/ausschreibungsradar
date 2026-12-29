@@ -22,7 +22,7 @@ from pathlib import Path
 
 from radar import avisos_adjudicacion, avisos_cambios, avisos_llamadas, consultas, db, server
 from radar.matching import MOTIVO_AMBIGUO, MOTIVO_CONTEXTO, MOTIVO_FUERTE
-from radar.model import ESTADO_ADJUDICADA, ESTADO_PUBLICADA, Licitacion
+from radar.model import ESTADO_ADJUDICADA, ESTADO_PUBLICADA, ESTADO_RESUELTA, Licitacion
 
 HOY = date.today()
 FUERTE = MOTIVO_FUERTE + '"sensibilisierung cybersicherheit"'
@@ -184,6 +184,28 @@ class TestRetrasadas(Base):
         self.assertEqual((h["retrasadas"], [ll["clave"] for ll in h["llamadas"]]),
                          ([], ["vigor"]))
 
+    def test_lo_que_no_se_adjudico_no_va_con_retraso(self):
+        self.alta("vigor", fecha_fin_prevista=dia(20))
+        for clave, estado in (("anulada", ESTADO_RESUELTA), ("abierta", ESTADO_PUBLICADA)):
+            self.alta(clave, fecha_fin_prevista=dia(20), estado=estado, adjudicatario=None,
+                      fecha_adjudicacion=None)
+        # Adjudicada sin decir a quién sí es un contrato: solo falta el nombre.
+        self.alta("sin_nombre", fecha_fin_prevista=dia(20), adjudicatario=None)
+        self.assertEqual(self.claves(), ["sin_nombre", "vigor"])
+
+    def test_dice_lo_que_el_organo_publico_despues(self):
+        self.alta("vigor", fecha_fin_prevista=dia(20))
+        # A las dos semanas del contrato no se renueva nada: eso es otro contrato.
+        self.alta("paralelo", objeto="Betrieb des Portals", fecha_publicacion=dia(-385))
+        # Con otro título: si se parecieran, sería su renovación y ya no se esperaría nada.
+        nueva = self.alta("nueva", objeto="Lizenzen für Virenschutz", estado=ESTADO_PUBLICADA,
+                          adjudicatario=None,
+                          fecha_adjudicacion=None, fecha_publicacion=dia(-5) + "T10:00:00")
+        # Aunque la hayas descartado en Vencimientos: haber salido, ha salido.
+        consultas.fijar_prospeccion(self.con, "nueva", estado="descartado")
+        [e] = [e for e in consultas.hoy(self.con)["retrasadas"] if e["clave"] == "vigor"]
+        self.assertEqual(e["renovacion"]["id"], nueva)
+
     def test_descartarlo_lo_quita(self):
         self.alta("vigor", fecha_fin_prevista=dia(20))
         consultas.fijar_prospeccion(self.con, "vigor", estado="descartado")
@@ -201,6 +223,46 @@ class TestCierran(Base):
                 db.fijar_revision(self.con, lic_id, estado=estado)
         h = consultas.hoy(self.con)
         self.assertEqual([it["dias_restantes"] for it in h["cierran"]], [3, 5])
+        self.assertEqual([it["id_externo"] for it in h["cierran_sin_revisar"]], ["sin_mirar"])
+
+
+class TestSinRevisar(Base):
+    def abierta(self, clave, plazo, puntos=3.0, *, dudosa=0, **kw):
+        lic_id = self.alta(clave, estado=ESTADO_PUBLICADA, adjudicatario=None,
+                           fecha_adjudicacion=None, fecha_publicacion=dia(-5) + "T10:00:00",
+                           fecha_limite_presentacion=dia(plazo) + "T23:00:00", **kw)
+        self.con.execute("UPDATE matches SET puntuacion = ?, dudosa = ? WHERE licitacion_id = ?",
+                         (puntos, dudosa, lic_id))
+        self.con.commit()
+        return lic_id
+
+    def nombres(self, bloque):
+        return [it["id_externo"] for it in consultas.hoy(self.con)[bloque]]
+
+    def test_lo_que_cierra_pronto_sin_mirar_y_lo_que_mejor_encaja(self):
+        self.abierta("cierra-despues", 9, 9.0)
+        self.abierta("cierra-antes", 2, 1.0)
+        for i in range(7):
+            self.abierta(f"mejor{i}", 40, 8.0 - i)
+        self.assertEqual(self.nombres("cierran_sin_revisar"), ["cierra-antes", "cierra-despues"])
+        # Las cinco mejores, sin repetir la de 9 puntos, que ya sale arriba.
+        self.assertEqual(self.nombres("mejores_sin_revisar"), [f"mejor{i}" for i in range(5)])
+
+    def test_ni_dudosas_ni_sistemas_dinamicos_ni_lo_ya_mirado(self):
+        self.abierta("dudosa", 5, dudosa=1)
+        self.abierta("sda", 5, sda=True)
+        db.fijar_revision(self.con, self.abierta("vista", 5), estado="vista")
+        db.fijar_revision(self.con, self.abierta("descartada", 40), estado="descartado")
+        self.assertEqual(self.nombres("cierran_sin_revisar"), [])
+        self.assertEqual(self.nombres("mejores_sin_revisar"), [])
+
+    def test_el_numero_de_la_barra_es_lo_que_queda_por_mirar(self):
+        """Con lo vencido decía 618, y solo 47 se podían mirar todavía."""
+        self.abierta("en-plazo", 20)
+        self.abierta("vencida", -20)
+        r = consultas.resumen(self.con)
+        self.assertEqual((r["por_revisar"], r["sin_revisar"]), (1, 2))
+        self.assertEqual(consultas.hoy(self.con)["por_revisar"], r["por_revisar"])
 
 
 class TestPorHTTP(Base):

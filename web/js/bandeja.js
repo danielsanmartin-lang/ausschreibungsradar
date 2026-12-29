@@ -130,7 +130,6 @@ function aplicarKpi(clave) {
   kpiActivo = clave;
   filtroAnalitica = null;
   cierranEnDias = kpi.filtro.cierran_en_dias || '';
-  sinVencidas = kpi.filtro.sin_vencidas || '';
   $('vivas').checked = kpi.filtro.vivas === '1';
   $('estado').value = kpi.filtro.estado || '';
   mostrarVista('bandeja');
@@ -140,11 +139,10 @@ function aplicarKpi(clave) {
   }
 }
 
-function limpiarFiltros() {
+function vaciarFiltros() {
   kpiActivo = null;
   filtroAnalitica = null;
   cierranEnDias = '';
-  sinVencidas = '';
   soloNovedades = false;
   ponerConPlazo(false);
   $('q').value = '';
@@ -156,6 +154,20 @@ function limpiarFiltros() {
   $('vivas').checked = false;
   ponerMasFiltros();
   for (const b of $('kpis').querySelectorAll('button.kpi')) b.classList.remove('activo');
+}
+
+function limpiarFiltros() {
+  vaciarFiltros();
+  cargarLista();
+}
+
+// Lo que queda por mirar: en plazo y sin revisar. Son las del número de la barra lateral y
+// las de «laufend, ungeprüft» en «Hoy», que llevaba a la Bandeja con el filtro que hubiera.
+function irAPorRevisar() {
+  vaciarFiltros();
+  $('vivas').checked = true;
+  $('estado').value = 'nuevo';
+  mostrarVista('bandeja');
   cargarLista();
 }
 
@@ -182,13 +194,6 @@ function describirFiltros() {
   if (cierranEnDias) {
     partes.push({ etiqueta: `Frist endet innerhalb von ${cierranEnDias} Tagen`, quitar: () => {
       cierranEnDias = '';
-      apagarKpis();
-      cargarLista();
-    } });
-  }
-  if (sinVencidas) {
-    partes.push({ etiqueta: 'ohne abgelaufene Fristen', quitar: () => {
-      sinVencidas = '';
       apagarKpis();
       cargarLista();
     } });
@@ -497,7 +502,7 @@ async function cargarResumen() {
     `${f.nombre || f.fuente}: ${f.aviso ? f.aviso
       : `${f.vistos.toLocaleString(LOC)} gelesen, ${f.nuevos.toLocaleString(LOC)} neu`}`
   ).join('\n');
-  $('cuenta-bandeja').textContent = d.sin_revisar ? d.sin_revisar.toLocaleString(LOC) : '';
+  $('cuenta-bandeja').textContent = d.por_revisar ? d.por_revisar.toLocaleString(LOC) : '';
   $('cuenta-hoy').textContent = d.llamadas_hoy ? d.llamadas_hoy.toLocaleString(LOC) : '';
   $('cuenta-sda').textContent = d.sda_sin_decidir ? d.sda_sin_decidir.toLocaleString(LOC) : '';
   $('cuenta-siguiendo').textContent =
@@ -516,9 +521,10 @@ async function cargarResumen() {
 
 // Lo último que contestó /api/resumen: las cifras de las tres opciones salen de ahí.
 let ultimoResumen = null;
-// Los ids de la última limpieza, para «Deshacer».
-let ultimaLimpieza = null;
+// Lo que hace «Rückgängig» con lo último que se ha avisado.
+let alDeshacer = null;
 let relojAvisoLote = null;
+const SIN_DESHACER = 'Rückgängig machen nicht möglich: Der Radar antwortet nicht.';
 
 const CRITERIOS_LIMPIEZA = [
   { criterio: 'vencidas', cifra: (d) => d.sin_revisar_vencidas, texto: 'mit abgelaufener Frist oder abgeschlossen' },
@@ -558,36 +564,43 @@ async function limpiarSinRevisar(criterio) {
   }
   $('limpiar').hidden = true;
   if (d.error) {
-    avisarLote(d.error, false);
+    avisarLote(d.error);
     return;
   }
-  ultimaLimpieza = d.ids;
-  avisarLote(`${d.expedientes.toLocaleString(LOC)} als gesehen markiert`, d.ids.length > 0);
+  avisarLote(`${d.expedientes.toLocaleString(LOC)} als gesehen markiert`,
+    d.ids.length ? () => deshacerLimpieza(d.ids) : null);
   await cargarResumen();
   cargarLista();
 }
 
-async function deshacerLimpieza() {
-  if (!ultimaLimpieza) return;
-  const ids = ultimaLimpieza;
-  ultimaLimpieza = null;
-  $('lote-deshacer').disabled = true;
+async function deshacerLimpieza(ids) {
   try {
     await fetch('/api/revision/lote/deshacer', { method: 'POST',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
   } catch {
-    avisarLote('Rückgängig machen nicht möglich: Der Radar antwortet nicht.', false);
+    avisarLote(SIN_DESHACER);
     return;
   }
-  avisarLote('Rückgängig gemacht: Sie sind wieder ungeprüft.', false);
+  avisarToast('Rückgängig gemacht: Sie sind wieder ungeprüft.');
   await cargarResumen();
   cargarLista();
 }
 
-function avisarLote(texto, conDeshacer) {
+// «Rückgängig», una sola vez aunque se pulse dos. El aviso se quita al momento: lo que
+// conteste la acción es otro.
+async function deshacer() {
+  const accion = alDeshacer;
+  if (!accion) return;
+  alDeshacer = null;
+  $('lote-aviso').hidden = true;
+  await accion();
+}
+
+// Con `accion`, el aviso lleva «Rückgängig», que la llama.
+function avisarLote(texto, accion = null) {
+  alDeshacer = accion;
   $('lote-aviso-txt').textContent = texto;
-  $('lote-deshacer').hidden = !conDeshacer;
-  $('lote-deshacer').disabled = false;
+  $('lote-deshacer').hidden = !accion;
   $('lote-aviso').hidden = false;
   // Se va solo, pero con margen para pensárselo: deshacer es justo lo que se decide tarde,
   // después de echar un vistazo a la lista. Con 15 s se iba antes de haberla mirado.
@@ -689,93 +702,6 @@ function explicacionLlegoCerrada(it) {
   return { etiqueta, corto, largo: `${largo} ${cierre}` };
 }
 
-// --- Resaltado de coincidencias --------------------------------------------
-//
-// Subraya en el texto los términos que dispararon el perfil (del campo `motivo`) y los
-// de la búsqueda libre activa, sin distinguir diéresis ni mayúsculas y con la ß como «ss»
-// (igual que `model.normalizar` en el servidor). Construye nodos DOM
-// (`Text` + `<mark class="resaltado">`), nunca HTML interpolado.
-
-function _sinTildes(s) {
-  return (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-    .replace(/ß/g, 'ss');
-}
-
-function terminosParaResaltar(motivo, consulta = '') {
-  const terminos = new Set();
-  if (motivo) {
-    const m = String(motivo).matchAll(/"([^"]{2,})"/g);
-    for (const [, t] of m) {
-      const limpio = t.trim();
-      if (limpio.length >= 2) terminos.add(limpio);
-    }
-  }
-  if (consulta) {
-    const tokens = String(consulta).match(/-?"[^"]*"|\S+/g) || [];
-    for (const tok of tokens) {
-      if (tok === 'OR' || tok === 'AND' || tok === 'NOT' || tok.startsWith('-')) continue;
-      const limpio = tok.replace(/^"+|"+$/g, '').trim();
-      if (limpio.length >= 2) terminos.add(limpio);
-    }
-  }
-  return [...terminos].sort((a, b) => b.length - a.length);
-}
-
-function pintarTextoResaltado(el, texto, terminos) {
-  el.textContent = '';
-  if (!texto) return;
-  if (!terminos || !terminos.length) {
-    el.textContent = texto;
-    return;
-  }
-  // Mapeo posición en texto normalizado -> índice en texto original, para respetar tildes.
-  const chars = [...texto];
-  let norm = '';
-  const mapa = [];
-  for (let i = 0; i < chars.length; i++) {
-    const n = _sinTildes(chars[i]);
-    for (let k = 0; k < n.length; k++) mapa.push(i);
-    norm += n;
-  }
-  const rangos = [];
-  for (const raw of terminos) {
-    const aguja = _sinTildes(raw);
-    if (!aguja) continue;
-    let desde = 0;
-    while (desde < norm.length) {
-      const idx = norm.indexOf(aguja, desde);
-      if (idx === -1) break;
-      // Ancla a inicio de palabra (como `matching.patron`) para no resaltar dentro de otra.
-      if (idx === 0 || !/[a-z0-9]/.test(norm[idx - 1])) {
-        const ini = mapa[idx];
-        const fin = mapa[idx + aguja.length - 1] + 1;
-        rangos.push([ini, fin]);
-      }
-      desde = idx + aguja.length;
-    }
-  }
-  if (!rangos.length) {
-    el.textContent = texto;
-    return;
-  }
-  rangos.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
-  const unidos = [];
-  for (const [ini, fin] of rangos) {
-    if (!unidos.length || ini > unidos[unidos.length - 1][1]) unidos.push([ini, fin]);
-    else if (fin > unidos[unidos.length - 1][1]) unidos[unidos.length - 1][1] = fin;
-  }
-  let pos = 0;
-  for (const [ini, fin] of unidos) {
-    if (ini > pos) el.appendChild(document.createTextNode(chars.slice(pos, ini).join('')));
-    const mark = document.createElement('mark');
-    mark.className = 'resaltado';
-    mark.textContent = chars.slice(ini, fin).join('');
-    el.appendChild(mark);
-    pos = fin;
-  }
-  if (pos < chars.length) el.appendChild(document.createTextNode(chars.slice(pos).join('')));
-}
-
 function resumenCriterios(it) {
   if (it.peso_precio === null || it.peso_precio === undefined) return null;
   const pp = Math.round(it.peso_precio);
@@ -784,12 +710,6 @@ function resumenCriterios(it) {
   if (pp >= 95) return { texto: '100 % Preis', clase: 'criterios-precio', soloPrecio: true };
   if (pp <= 5 && pt > 0) return { texto: `${pt} % Qualität`, clase: 'criterios', soloPrecio: false };
   return { texto: `Preis ${pp} % · Qualität ${pt} %`, clase: 'criterios', soloPrecio: false };
-}
-
-function consultaActivaVista() {
-  if (vistaActual === 'bandeja') return $('q').value.trim();
-  if (vistaActual === 'otras') return $('otras-q').value.trim();
-  return '';
 }
 
 function tarjeta(it) {
@@ -811,8 +731,7 @@ function tarjeta(it) {
     <div class="meta"></div>
     <div class="meta-sec"></div>`;
 
-  const terminos = terminosParaResaltar(it.motivo, consultaActivaVista());
-  pintarTextoResaltado(el.querySelector('h3'), it.objeto || '(ohne Bezeichnung)', terminos);
+  el.querySelector('h3').textContent = it.objeto || '(ohne Bezeichnung)';
   const organo = el.querySelector('.organo');
   if (it.organo) {
     organo.appendChild(icono('ico-organo'));

@@ -664,8 +664,9 @@ _MEMO_MAXIMO = 16
 def _firma_de_la_base(con) -> tuple:
     """Lo que tiene que cambiar para que la Analítica cambie. Cuesta 1,5 ms.
 
-    Cuatro cosas pueden mover estas cifras y solo cuatro: que entren licitaciones nuevas,
-    que se reevalúen los perfiles, que el usuario tríe algo y que cambien las reglas de
+    Cinco cosas pueden mover estas cifras y solo cinco: que entren licitaciones nuevas,
+    que se reevalúen los perfiles, que el usuario tríe algo, que apunte algo en la
+    prospección —un vencimiento descartado deja de contar— y que cambien las reglas de
     las temáticas —lo que reclasifica la base sin que entre ni una ficha—. Una columna
     por cada una.
     """
@@ -673,6 +674,7 @@ def _firma_de_la_base(con) -> tuple:
         "SELECT (SELECT MAX(id) FROM licitaciones),"
         "       (SELECT COUNT(*) FROM matches),"
         "       (SELECT MAX(actualizado_en) FROM revisiones),"
+        "       (SELECT MAX(actualizado_en) FROM prospeccion),"
         "       (SELECT valor FROM preferencias WHERE clave = ?)",
         (categorias.CLAVE_VERSION,)).fetchone())
 

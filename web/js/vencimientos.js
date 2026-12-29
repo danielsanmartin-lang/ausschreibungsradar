@@ -193,9 +193,8 @@ async function cargarVencimientos() {
     cont.appendChild(crear('p', 'vacio',
       `In den nächsten ${meses} Monaten läuft in diesem Land nichts aus, was zu deinen Suchprofilen passt.`));
   } else if (!d.items.length) {
-    cont.innerHTML = `<p class="vacio">In den nächsten ${meses} Monaten läuft nichts aus.
-      Dafür braucht es ältere Zuschläge, also Historie:
-      <code>python3 radar.py ingest --primera-carga</code></p>`;
+    cont.appendChild(crear('p', 'vacio',
+      `In den nächsten ${meses} Monaten läuft nichts aus. Dafür braucht es ältere Zuschläge. ${HISTORIA_SOLA}`));
   } else {
     for (const it of d.items) cont.appendChild(tarjetaProspecto(it, 'vence'));
   }
@@ -284,8 +283,7 @@ function explicacionFin(it) {
 const TEXTO_CONFIANZA = {
   alta: 'Mindestens dreimal in regelmäßigem Abstand ausgeschrieben.',
   media: 'Erst zweimal ausgeschrieben oder in unregelmäßigem Abstand.',
-  baja: 'Ohne Vorgeschichte: abgeleitet aus dem Ende des laufenden Vertrags, denn neu ' +
-        'ausgeschrieben wird meist sechs bis zwei Monate vorher.',
+  baja: 'Neu ausgeschrieben wird meist sechs bis zwei Monate vor dem Vertragsende.',
 };
 function pildoraRelicitacion(r) {
   if (!r) return null;
@@ -300,6 +298,15 @@ function pildoraRelicitacion(r) {
     titulo: `Warum: ${r.motivo}. ${TEXTO_CONFIANZA[r.confianza] || ''}` +
       (r.retrasada ? ' Vielleicht kommt sie bald, der Vertrag wurde verlängert oder sie ' +
         'lief unter einem anderen Titel.' : '') });
+}
+
+// Lo primero que el órgano publicó después. Se abre al pulsarla.
+function pildoraRenovacion(r) {
+  const el = pildora(`danach veröffentlicht: ${recortar(r.objeto, 48)}`, {
+    clase: 'renovacion', ico: 'ico-destello',
+    titulo: `Am ${fmtFecha(r.publicada)}. Das könnte die Neuausschreibung sein: Öffne sie, um es zu prüfen.` });
+  el.addEventListener('click', (ev) => { ev.stopPropagation(); abrirPanel(r.id); });
+  return el;
 }
 
 // La píldora que dice que una fecha de fin es estimada y por qué. Null si es publicada.
@@ -396,13 +403,7 @@ function tarjetaProspecto(it, tipo) {
   // renovación —y entonces ya no hay que llamar, hay que presentarse— o algo distinto.
   const reli = pildoraRelicitacion(it.relicitacion);
   if (reli) meta.appendChild(reli);
-  if (it.renovacion) {
-    const r = pildora(`danach veröffentlicht: ${(it.renovacion.objeto || '').slice(0, 48)}`, {
-      clase: 'renovacion', ico: 'ico-destello',
-      titulo: `Am ${fmtFecha(it.renovacion.publicada)}. Das könnte die Neuausschreibung sein: Öffne sie, um es zu prüfen.` });
-    r.addEventListener('click', (ev) => { ev.stopPropagation(); abrirPanel(it.renovacion.id); });
-    meta.appendChild(r);
-  }
+  if (it.renovacion) meta.appendChild(pildoraRenovacion(it.renovacion));
 
   // En qué punto está la llamada. Va dentro de la tarjeta, que al pulsarla abre la ficha:
   // los controles paran el clic para no abrirla al cambiar de estado.

@@ -1162,6 +1162,18 @@ class Manejador(BaseHTTPRequestHandler):
             self._error("Pfad nicht gefunden.", 404)
 
 
+class Servidor(ThreadingHTTPServer):
+    """El de la biblioteca estándar, con sitio para más conexiones a la espera.
+
+    De fábrica son 5, y la pantalla pide de golpe la página, el estilo, sus catorce scripts
+    y las primeras consultas, cada una en su conexión. Las que no cabían, macOS las
+    cortaba: si le tocaba a un script, la aplicación se quedaba a medio cargar. Medido con
+    ocho a la vez: con 5 se perdía una de cada cuatro; con 64, ninguna de 1.000.
+    """
+
+    request_queue_size = 64
+
+
 def arrancar(puerto: int = 8812, ruta_bd: Path | None = None) -> ThreadingHTTPServer:
     Manejador.ruta_bd = ruta_bd or db.BD_POR_DEFECTO
     # Se prepara la base aquí, una vez, antes de atender a nadie: esquema y migraciones.
@@ -1186,5 +1198,5 @@ def arrancar(puerto: int = 8812, ruta_bd: Path | None = None) -> ThreadingHTTPSe
                 log.warning("Die Sicherung des Updates ließ sich nicht aufräumen: %s", exc)
     finally:
         con.close()
-    servidor = ThreadingHTTPServer(("127.0.0.1", puerto), Manejador)
+    servidor = Servidor(("127.0.0.1", puerto), Manejador)
     return servidor

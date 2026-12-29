@@ -13,6 +13,11 @@ se puede influir en lo que pide. Dos maneras de deducirlo, de más a menos fiabl
 2. **Por el fin del contrato actual**, si no hay historia: el pliego suele salir entre
    seis y dos meses antes de que acabe. Confianza **baja**.
 
+El ritmo no puede adelantarse al contrato que hay en vigor: el Bundesbank adjudicó su correo
+hasta mediados de 2029 y salía como pliego con retraso, porque lo había licitado dos veces en
+poco tiempo. Si la ventana del ritmo se cierra antes de que se abra la del fin del contrato,
+manda la del fin, con confianza baja.
+
 Si el contrato ya tiene renovación publicada no hay nada que esperar: Vencimientos ya
 dice «después publicó».
 
@@ -27,6 +32,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from . import db
+from .model import ESTADO_ANULADA, ESTADO_PREVIO, ESTADO_RESUELTA, ESTADOS_VIVOS
 
 # Cuándo sale el pliego respecto al fin del contrato, si no hay historia: entre seis y
 # dos meses antes. Es lo que tarda un expediente en prepararse, publicarse y adjudicarse.
@@ -41,6 +47,9 @@ DIAS_AVISO_ANTES = 60
 # Una ventana que pasó hace más de esto sin pliego ya no se espera: o se renovó con otro
 # título, o se ha prorrogado, o no se va a renovar.
 DIAS_RETRASO_MAXIMO = 365
+# Los estados en los que un expediente sin adjudicatario no es un contrato: sin resolver o
+# anulado. Uno adjudicado que no dice a quién sí lo es: hay contrato y falta el nombre.
+ESTADOS_SIN_CONTRATO = ESTADOS_VIVOS | {ESTADO_RESUELTA, ESTADO_ANULADA}
 
 ALTA, MEDIA, BAJA = "alta", "media", "baja"
 _MESES = ("Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez")
@@ -105,6 +114,8 @@ def prediccion(e: dict, historia: dict, renovados: set, hoy: date) -> dict | Non
     clave = e["clave"]
     if clave in renovados:
         return None
+    fin = _fecha(e.get("fecha_fin"))
+    por_fin = fin and tuple(fin - timedelta(days=d) for d in DIAS_ANTES_DEL_FIN)
     fechas = historia.get(clave) or []
     if len(fechas) >= 2:
         intervalos = [(b - a).days for a, b in zip(fechas, fechas[1:])]
@@ -116,14 +127,14 @@ def prediccion(e: dict, historia: dict, renovados: set, hoy: date) -> dict | Non
         confianza = ALTA if len(fechas) >= 3 and dispersion <= DISPERSION_REGULAR else MEDIA
         veces = ", ".join(_mes(f) for f in fechas[:-1]) + f" und {_mes(fechas[-1])}"
         motivo = f"ausgeschrieben im {veces}"
-    else:
-        fin = _fecha(e.get("fecha_fin"))
-        if not fin:
-            return None
-        desde = fin - timedelta(days=DIAS_ANTES_DEL_FIN[0])
-        hasta = fin - timedelta(days=DIAS_ANTES_DEL_FIN[1])
-        confianza = BAJA
+        if por_fin and por_fin[0] > hasta:
+            (desde, hasta), confianza = por_fin, BAJA
+            motivo += f", der laufende Vertrag endet aber erst am {fin.strftime('%d.%m.%Y')}"
+    elif por_fin:
+        (desde, hasta), confianza = por_fin, BAJA
         motivo = f"laut Ende des laufenden Vertrags ({fin.strftime('%d.%m.%Y')})"
+    else:
+        return None
     if (hoy - hasta).days > DIAS_RETRASO_MAXIMO:
         return None
     return {
@@ -150,18 +161,46 @@ def anotar(con, expedientes: list[dict], hoy: date | None = None) -> None:
 
 
 def _expedientes(con) -> list[dict]:
-    from .consultas import _expedientes_prospeccion
+    from .consultas import _expedientes_prospeccion, _marcar_renovaciones
+    from .consultas._quien_repite import DIAS_MINIMOS_SUCESION
 
-    return [e for e in _expedientes_prospeccion(con, None)
-            if e["prospeccion"]["estado"] != "descartado"]
+    todos = _expedientes_prospeccion(con, None)
+    # Antes de quitar nada: «danach veröffentlicht» mira todo lo del órgano. En «Heute» se
+    # propone como posible renovación, así que se le pide lo que a cualquiera de ellas.
+    _marcar_renovaciones(todos, DIAS_MINIMOS_SUCESION)
+    return [e for e in todos if e["prospeccion"]["estado"] != "descartado"]
+
+
+def _sin_adjudicar(con, claves: list[str]) -> set[str]:
+    """Los expedientes que no son un contrato: nadie dice quién ganó en NINGUNO de sus
+    anuncios —case o no con tus perfiles— y el último, dejando aparte los previos, está en
+    ESTADOS_SIN_CONTRATO. Muchos pliegos publican hasta cuándo duraría el contrato, y con eso
+    uno todavía en plazo salía como que su renovación iba con retraso."""
+    anuncios: dict[str, list] = {}
+    for tanda in db._por_tandas(claves):
+        for f in con.execute(
+                "SELECT clave_grupo, id, estado, adjudicatario, fecha_publicacion"
+                f" FROM licitaciones WHERE clave_grupo IN ({', '.join('?' * len(tanda))})", tanda):
+            anuncios.setdefault(f["clave_grupo"], []).append(f)
+    salida = set()
+    for clave, lista in anuncios.items():
+        ultimo = max(lista, key=lambda a: (a["estado"] != ESTADO_PREVIO,
+                                           a["fecha_publicacion"] or "", a["id"]))["estado"]
+        if ultimo in ESTADOS_SIN_CONTRATO and not any(
+                (a["adjudicatario"] or "").strip() for a in lista):
+            salida.add(clave)
+    return salida
 
 
 def _para_avisar(con) -> list[dict]:
     """Los que merecen un aviso: sin los de encaje dudoso, que son un curso de ofimática
-    con un módulo de ciberseguridad."""
+    con un módulo de ciberseguridad, ni lo que no se adjudicó, que no tiene a quién le
+    acabe nada."""
     from .consultas import en_dudosos
 
-    return [e for e in _expedientes(con) if not en_dudosos(e)]
+    exps = [e for e in _expedientes(con) if not en_dudosos(e)]
+    fuera = _sin_adjudicar(con, [e["clave"] for e in exps if not e["adjudicatario"]])
+    return [e for e in exps if e["clave"] not in fuera]
 
 
 def de_organismo(con, organo: str, hoy: date | None = None) -> list[dict]:

@@ -188,8 +188,6 @@ function empezarCarga(idContenedor, texto = 'Wird geladen …', { tipo = '' } = 
 
 let soloNovedades = false;
 let cierranEnDias = '';
-// El otro filtro que solo pone un contador: «sin vencer» deja fuera lo vencido.
-let sinVencidas = '';
 let kpiActivo = 'en_plazo';
 // El filtro que pone una cifra de «Qué tengo de verdad hoy» (Analítica): `{ etiqueta,
 // params }`. No tiene control propio en la barra de filtros, así que se dice en «Filtrando
@@ -198,16 +196,13 @@ let filtroAnalitica = null;
 
 // Cada contador de la cabecera y el filtro que aplica. Tiene que coincidir con lo
 // que calcula consultas.resumen() o el número volvería a no cuadrar con la lista.
-// «nicht abgelaufen» no cuenta lo de plazo vencido: con ello decía 412 donde quedaban 101
-// que todavía se podían mirar. Se llamaba «coincidencias», y la lista de debajo decía «15 de
-// 412 coincidencias»: la misma palabra para dos cifras. «Treffer» es ahora solo el total, el
-// de «alle anzeigen». Lo que sigues ya no tiene contador aquí: tiene su vista.
+// Había otro, «nicht abgelaufen», que al lado de «laufend» repetía la misma cifra. Lo que
+// sigues tampoco tiene contador aquí: tiene su vista. «Treffer» es solo el total, el de «alle
+// anzeigen».
 const KPIS = [
   { clave: 'en_plazo', etiqueta: 'laufend', filtro: { vivas: '1' } },
   { clave: 'cierran_7_dias', etiqueta: 'Frist ≤ 7 Tage', clase: 'urgente',
     filtro: { vivas: '1', cierran_en_dias: '7' } },
-  { clave: 'sin_vencer', etiqueta: 'nicht abgelaufen',
-    filtro: { vivas: '0', sin_vencidas: '1' } },
   { clave: 'sin_revisar', etiqueta: 'ungeprüft', filtro: { vivas: '0', estado: 'nuevo' } },
 ];
 
@@ -269,7 +264,6 @@ function filtros() {
     vivas: $('vivas').checked ? '1' : '0',
     novedades: soloNovedades ? '1' : '',
     cierran_en_dias: cierranEnDias,
-    sin_vencidas: sinVencidas,
     con_plazo: $('con-plazo').checked ? '1' : '',
     ...valoresMasFiltros(),
     ...(filtroAnalitica ? filtroAnalitica.params : {}),

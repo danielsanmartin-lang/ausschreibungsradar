@@ -162,14 +162,18 @@ kommt nur noch Neues dazu. Vier Dinge sind anders als bei den deutschen Daten:
 
 ## Was die App zeigt
 
-- **Heute:** vorgemerkte Anrufe, Änderungen an Beobachtetem, ablaufende Fristen und
-  baldige Neuausschreibungen.
+- **Heute:** vorgemerkte Anrufe, Änderungen an Beobachtetem, ablaufende Fristen sowie
+  baldige und überfällige Neuausschreibungen. Hat die Vergabestelle danach etwas
+  veröffentlicht, ist es dort verlinkt. Dazu, was du noch nicht geprüft hast: Treffer, deren
+  Frist in 14 Tagen endet, und die fünf, die am besten passen. Leere Abschnitte stehen
+  zugeklappt am Ende, und „Verwerfen“ lässt sich rückgängig machen.
 - **Posteingang:** was zu deinen Suchprofilen passt, eine Karte je Vorgang. Jede Karte
   sagt, warum sie da ist und aus welchem Land sie kommt; „Land“ zeigt nur eines davon.
   „Beobachten“, „Abgegeben“ und „Verwerfen“ gelten für den ganzen Vorgang, also auch für
   spätere Korrekturen und den Zuschlag. Was wahrscheinlich nur zufällig passt, etwa die
   Schulung zu einem neuen Krankenhaussystem, steht zugeklappt am Ende unter „Fragliche
-  Passung“. Es zählt überall mit, und im Excel hat es ein eigenes Blatt.
+  Passung“. Es zählt überall mit, und im Excel hat es ein eigenes Blatt. Die Zahl in der
+  Seitenleiste nennt, was noch läuft und ungeprüft ist.
 - **Überblick:** was seit dem letzten Abruf, der letzten Woche oder dem letzten Monat neu
   ist. Unten links öffnet ein Klick auf „letzter Abruf“ jederzeit, was der jüngste Abruf
   gebracht hat, auch wenn ihn die App nebenbei selbst gemacht hat. Dort steht auch die
@@ -326,7 +330,7 @@ veröffentlicht ist, installiert es sich bei allen beim nächsten Öffnen.
    anlegen. Ohne ZIP können sich die Apps in „Programme“ nicht aktualisieren:
 
    ```bash
-   gh release create v2.20.0 "Ausschreibungsradar 2.20.0.zip" --title "v2.20.0 – …" --notes-file notizen.md
+   gh release create v2.21.0 "Ausschreibungsradar 2.21.0.zip" --title "v2.21.0 – …" --notes-file notizen.md
    ```
 
 Die Release-Notes erscheinen nach dem Update in der App, also auf Deutsch und für die

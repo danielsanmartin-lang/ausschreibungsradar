@@ -83,10 +83,15 @@ function ponerAmbito(params, valor) {
 const esMercado = (valor) => sinPais(valor).startsWith('categoria:');
 const perfilDe = (valor) => (sinPais(valor).startsWith('perfil:') ? sinPais(valor).slice(7) : '');
 
-// Qué hacer cuando no hay casos. Con un país elegido la historia ya está cargada y pedirla
-// otra vez no trae nada: lo que falta son expedientes de ESE país en ese ámbito.
+// La historia la carga la aplicación sola al abrirse (`seguirCargaInicial`), así que no hay
+// nada que mandar hacer: ni un comando de Terminal, que quien solo tiene la aplicación no
+// puede usar, ni un botón.
+const HISTORIA_SOLA = 'Fehlt noch ältere Historie, lädt die App sie beim Öffnen von selbst nach.';
+
+// Qué decir cuando no hay casos. Con un país elegido la historia ya está cargada: lo que
+// falta son expedientes de ESE país en ese ámbito.
 function masDatos(valor) {
-  if (!paisDe(valor)) return 'Historie laden: python3 radar.py ingest --primera-carga';
+  if (!paisDe(valor)) return HISTORIA_SOLA;
   return esMercado(valor)
     ? 'Mehr Daten gibt es mit „Alle Länder“.'
     : 'Mehr Daten gibt es mit „Alle Länder“ oder mit einem Thema statt der Suchprofile.';
@@ -424,7 +429,7 @@ function exportarPdf(partes, cabecera) {
   // ventana, la vieja. Desde la 2.4.1 la ventana dice qué sabe hacer.
   if (!ventanaPuede('pdf')) {
     avisarLote('Dieses App-Fenster stammt aus einer älteren Version und kann keine PDFs ' +
-      'speichern. Beende es mit ⌘Q und öffne es neu, dann ist es aktuell.', false);
+      'speichern. Beende es mit ⌘Q und öffne es neu, dann ist es aktuell.');
     return;
   }
   nativa.postMessage({ accion: 'pdf', nombre });

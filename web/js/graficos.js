@@ -370,7 +370,8 @@ function curva(puntos) {
 // Una línea con lo que importa, sobre una banda gris con lo normal.
 //
 // `puntos`: [{ etiqueta, pie?, titulo?, valor, parcial?, min?, max?, filas, alPulsar?,
-// pista? }]. `min` y `max` son la banda; `valor` puede faltar (un mes que no ha llegado).
+// pista? }]. `min` y `max` son la banda (o una línea, si siempre coinciden); `valor` puede
+// faltar (un mes que no ha llegado).
 // El `parcial` va suelto y hueco: unirlo pintaría una caída que es solo un mes a medias.
 // `filas` es lo que dice el tooltip.
 function lineas(puntos, { formato = fmtEntero, etiquetarTodo = false, relleno = false } = {}) {
@@ -385,7 +386,10 @@ function lineas(puntos, { formato = fmtEntero, etiquetarTodo = false, relleno = 
 
   const trazos = [];
   const conBanda = puntos.map((p, i) => [p, i + 0.5]).filter(([p]) => hay(p.min) && hay(p.max));
-  if (conBanda.length > 1) {
+  if (conBanda.length > 1 && conBanda.every(([p]) => p.min === p.max)) {
+    // Un solo año con el que comparar: una banda sin grosor no se veía.
+    trazos.push(['trazo-previo', curva(conBanda.map(([p, x]) => [x, y(p.max)]))]);
+  } else if (conBanda.length > 1) {
     const arriba = curva(conBanda.map(([p, x]) => [x, y(p.max)]));
     const abajo = curva(conBanda.map(([p, x]) => [x, y(p.min)]).reverse());
     trazos.push(['trazo-banda', `${arriba}L${abajo.slice(1)}Z`]);
