@@ -67,14 +67,17 @@ def resumen(con: sqlite3.Connection, *, en_marcha: bool = False,
     return {
         # «Coincidencias» es una sola cifra en toda la aplicación: todo lo que ha casado
         # (y lo que sigues), el denominador de «15 de 412 coincidencias» de la lista y lo
-        # que sale al pulsar «ver todas». La tarjeta de la cabecera que deja fuera lo de
-        # plazo vencido se llamaba también así, con otra cifra (108 contra 412), y es
-        # `sin_vencer`.
+        # que sale al pulsar «ver todas». La que deja fuera lo de plazo vencido se
+        # llamaba también así, con otra cifra (108 contra 412), y es `sin_vencer`: la da el
+        # comando `estado`, y en la pantalla sobraba al lado de `en_plazo`.
         "coincidencias": contar(con, solo_vivas=False),
         "sin_vencer": contar(con, solo_vivas=False, sin_vencidas=True),
         "en_plazo": contar(con, solo_vivas=True),
         "cierran_7_dias": contar(con, solo_vivas=True, cierran_en_dias=7),
         "sin_revisar": contar(con, solo_vivas=False, estado_revision="nuevo"),
+        # El número de la Bandeja en la barra lateral: con todo lo sin revisar decía 618, y
+        # de esas solo 47 seguían en plazo. El mismo que «laufend, ungeprüft» en «Hoy».
+        "por_revisar": contar(con, solo_vivas=True, estado_revision="nuevo"),
         # El reparto de las sin revisar que ofrece «Limpiar sin revisar…».
         "sin_revisar_vencidas": por_plazo["vencidas"],
         "sin_revisar_sin_fecha": por_plazo["sin_fecha"],

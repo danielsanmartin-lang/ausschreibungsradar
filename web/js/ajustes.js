@@ -345,15 +345,14 @@ async function guardarAjustes() {
   if (hayQueRebuscar) {
     const caja = $('previsualizacion');
     caja.hidden = false;
-    // Sin botón: el TED alemán no pasa por «Jetzt suchen» (`FUENTES_POR_DEFECTO` en
-    // pipeline.py), las de los vecinos se dan cuenta solas (la huella de su cursor), y
-    // volver a pedir un año a la fuente principal, que no filtra, no traería nada nuevo.
+    // Sin botón: las de los vecinos se dan cuenta solas (la huella de su cursor), y volver a
+    // pedir un año a la fuente principal, que no filtra, no traería nada nuevo. Del TED
+    // alemán no se dice nada: no pasa por «Jetzt suchen» (`FUENTES_POR_DEFECTO` en
+    // pipeline.py), y quien lo usa lo hace desde el Terminal, con el README delante.
     caja.innerHTML =
       '<strong>Du hast geändert, wonach in den Nachbarländern gesucht wird.</strong> Für den ' +
       'Bekanntmachungsservice gilt die Änderung schon, denn dort wird alles geladen und hier ' +
       'gefiltert. Für Österreich, die Schweiz und die Niederlande holt der nächste Abruf die ' +
-      'letzten zwei Jahre mit den neuen Begriffen noch einmal; das dauert ein paar Minuten. ' +
-      'Wenn du TED zusätzlich für Deutschland nutzt, frag es im Terminal neu ab: ' +
-      '<code>python3 radar.py ingest --fuente ted --reiniciar-cursor --dias 365</code>';
+      'letzten zwei Jahre mit den neuen Begriffen noch einmal; das dauert ein paar Minuten.';
   }
 }

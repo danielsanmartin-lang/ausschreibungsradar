@@ -45,7 +45,7 @@
   --borde-fuerte: rgb(11 16 48 / .14);
   --texto: #0b1030;
   --texto-sec: #565c7a;
-  --texto-ter: #9399b2;
+  --texto-ter: #626883;
 
   --acento: #142cd1;
   --acento-texto: #1428b8;
@@ -66,13 +66,14 @@
   /* Series de gráficas: la paleta categórica de Zepo Desk, con la primera en el azul de
      la casa en lugar de un celeste. Validada otra vez con ella, en claro y en oscuro.
      `--tono-2` y `--tono-3` son el mismo azul rebajado, para las partes de un todo;
-     `--banda`, el gris de «lo normal»; y `--texto-grafica`, un gris que sí se lee en los
-     ejes (4,2:1; el de `--texto-ter` se queda en 2,8). */
+     `--banda`, el gris de «lo normal»; y `--texto-grafica`, el gris de los ejes. En claro
+     es el de `--texto-ter`, que llega a 4,5:1 en todos los fondos (blanco, relleno, barra
+     lateral y pestaña activa; antes, 2,6); en oscuro es más claro que él. */
   --serie-1: #2a50e0;
   --tono-2: #7f9bf0;
   --tono-3: #c5d1fa;
   --banda: rgb(11 16 48 / .07);
-  --texto-grafica: #737a96;
+  --texto-grafica: #626883;
   --fondo-tablero: #f6f7fb;
   --segmento-activo: #ffffff;
   --serie-2: #eb6834;
@@ -685,6 +686,15 @@ section > .intro { display: none; }
 /* Siete cifras en una fila también en la ventana de 1024. */
 #hoy .kpis { grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); margin-bottom: 0; }
 #hoy .kpi { padding: var(--e-3); }
+/* Un apartado sin nada, en una línea que se abre (ver `bloqueHoyVacio` en js/hoy.js). */
+#hoy .bloque-plegado { padding-block: var(--e-3); }
+.bloque-plegado summary { display: flex; align-items: center; gap: var(--e-2); cursor: pointer; list-style: none; }
+.bloque-plegado summary::-webkit-details-marker { display: none; }
+#hoy .bloque-plegado summary::before { margin-right: 0; color: var(--texto-ter); }
+.bloque-plegado h3 { color: var(--texto-sec); }
+.bloque-plegado .pregunta { margin-top: var(--e-2); }
+.bloque-plegado .nota { margin-top: var(--e-1); }
+.bloque-plegado + .bloque-plegado { margin-top: calc(-1 * var(--e-2)); }
 .hoy-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e-2) var(--e-4); margin-top: var(--e-2); }
 .hoy-acciones .contacto-linea { margin-top: 0; }
 .hoy-nota { margin: 4px 0 0; font-size: var(--txt-sm); color: var(--texto); white-space: pre-line; }
@@ -728,6 +738,9 @@ button.kpi:hover { background: var(--activo); }
 button.kpi.activo { background: var(--acento-tenue); box-shadow: inset 0 0 0 1.5px var(--acento-borde); }
 .kpi .n {
   order: 2;
+  /* Abajo del todo: con una etiqueta de dos líneas al lado de otras de una, las cifras de
+     la fila quedaban a dos alturas. */
+  margin-top: auto;
   font: 600 22px/28px var(--letra-titulo);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
@@ -1377,7 +1390,8 @@ summary.apartado-titulo { cursor: pointer; }
    `<span>` dentro (las de Vencimientos), necesitan ser `inline-block` para poder
    recortarse: un `inline-flex` no sabe poner los puntos a su propio texto. */
 .pill { min-width: 0; overflow: hidden; }
-.pill > span { overflow: hidden; text-overflow: ellipsis; }
+/* Con el interlineado de la píldora (1), el recorte se comía los rabos de la g y la p. */
+.pill > span { overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
 .pill:not(:has(> *)) { display: inline-block; line-height: 20px; text-overflow: ellipsis; }
 .pill .ico { width: 12px; height: 12px; stroke-width: 2; }
 
@@ -1447,6 +1461,14 @@ summary.apartado-titulo { cursor: pointer; }
 
 .fila-empresa .cifras { display: flex; align-items: center; gap: var(--e-5); font-variant-numeric: tabular-nums; color: var(--texto-sec); font-size: var(--txt-sm); }
 .fila-empresa .cifras b { font-weight: 600; color: var(--texto); }
+/* Cada fila es una rejilla suya, así que las columnas se cuadran con anchos fijos: con el
+   ancho del texto, un importe más largo desplazaba el recuento y el botón de al lado. */
+.fila-empresa .cifras > span:last-child { min-width: 124px; text-align: right; }
+.fila-empresa .cifras > span:not(:last-child) { min-width: 78px; }
+.fila-organismo .cifras > span { min-width: 58px; }
+.fila-organismo .cifras > span:first-child { min-width: 80px; }
+.fila-empresa .cifras > span:not(:last-child) b,
+.fila-organismo .cifras b { display: inline-block; min-width: 3ch; text-align: right; }
 .fila-empresa .conocida-por { margin-top: 2px; color: var(--texto-sec); font-size: var(--txt-sm); }
 /* --- Fichas de organismo y competidor -------------------------------------------- */
 
@@ -1915,7 +1937,8 @@ summary.apartado-titulo { cursor: pointer; }
 .campo-term label b { color: var(--texto); font-weight: 600; }
 .campo-term textarea { min-height: 108px; font-size: var(--txt-sm); line-height: 1.45; }
 .campo-num { display: flex; align-items: center; gap: var(--e-2); font-size: var(--txt-md); }
-.campo-num input { width: 120px; }
+/* Con sitio para «kein Mindestwert» entero junto a las flechas del campo. */
+.campo-num input { width: 160px; }
 
 /* Lo parecido que no entra: una tarjeta por propuesta, con sus ejemplos. */
 .sugerencias {
@@ -2498,7 +2521,8 @@ summary.apartado-titulo { cursor: pointer; }
   user-select: none;
 }
 .metodo summary::-webkit-details-marker { display: none; }
-.metodo summary::before {
+.metodo summary::before,
+.bloque-plegado summary::before {
   content: '';
   display: inline-block;
   width: 5px;
@@ -2509,12 +2533,13 @@ summary.apartado-titulo { cursor: pointer; }
   transform: rotate(-45deg);
   transition: transform .15s;
 }
-.metodo[open] summary::before { transform: rotate(45deg); }
+.metodo[open] summary::before,
+.bloque-plegado[open] summary::before { transform: rotate(45deg); }
 .metodo summary:hover { color: var(--texto-sec); }
 .metodo .nota:first-of-type { margin-top: var(--e-2); }
 .metodo .tabla-escueta { margin-top: var(--e-2); }
 @media (prefers-reduced-motion: reduce) {
-  .metodo summary::before { transition: none; }
+  .metodo summary::before, .bloque-plegado summary::before { transition: none; }
 }
 
 /* --- Columnas --------------------------------------------------------------- */
@@ -2601,6 +2626,7 @@ summary.apartado-titulo { cursor: pointer; }
 .trazo-relleno { fill: var(--serie-1); opacity: .1; }
 /* Con un hilo alrededor: donde los dos años coinciden la banda no tendría grosor. */
 .trazo-banda { fill: var(--banda); stroke: var(--banda); stroke-width: 1.5; }
+.trazo-previo { fill: none; stroke: var(--serie-gris); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .linea-punto {
   position: absolute;
   left: 50%;
@@ -2993,14 +3019,7 @@ summary.apartado-titulo { cursor: pointer; }
  * que es lo que hace scroll en pantalla. */
 .solo-impresion { display: none; }
 
-/* --- Resaltado, píldoras enriquecidas, lotes, criterios, documentos y contacto --- */
-mark.resaltado {
-  background: var(--ambar-tenue);
-  color: inherit;
-  border-radius: 3px;
-  padding: 0 2px;
-}
-
+/* --- Píldoras enriquecidas, lotes, criterios, documentos y contacto --- */
 .pill.criterios { background: var(--turquesa-tenue); color: var(--turquesa); }
 .pill.criterios-precio { background: var(--ambar-tenue); color: var(--ambar); }
 .pill.ofertas { background: var(--relleno); color: var(--texto-sec); }
@@ -3101,7 +3120,7 @@ mark.resaltado {
     --borde-fuerte: rgb(11 16 48 / .14);
     --texto: #0b1030;
     --texto-sec: #565c7a;
-    --texto-ter: #9399b2;
+    --texto-ter: #626883;
     --acento: #142cd1;
     --acento-texto: #1428b8;
     --acento-tenue: rgb(20 44 209 / .09);
@@ -3120,7 +3139,7 @@ mark.resaltado {
   --tono-2: #7f9bf0;
   --tono-3: #c5d1fa;
   --banda: rgb(11 16 48 / .07);
-  --texto-grafica: #737a96;
+  --texto-grafica: #626883;
   --fondo-tablero: #f6f7fb;
   --segmento-activo: #ffffff;
     --serie-2: #eb6834;

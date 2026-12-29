@@ -191,8 +191,16 @@ function controlLlamar(clave, dia, alGuardar = () => {}) {
 // La pantalla con la que se abre: lo que hay que hacer hoy, sacado de las demás vistas (ver
 // `radar/consultas/_hoy.py`). Cada cifra de arriba baja a su apartado.
 
+// Cuánto lleva atrasada una llamada, en la unidad en la que se lee: hasta dos meses, los
+// días; hasta dos años, los meses. La fecha exacta está al lado.
+function tiempoPasado(dias) {
+  if (dias < 60) return plural(dias, 'Tag', 'Tagen');
+  const meses = Math.round(dias / 30.44);
+  return meses < 24 ? `${meses} Monaten` : `${Math.round(dias / 365.25)} Jahren`;
+}
+
 const CUANDO_LLAMAR = (n) => (n === 0 ? 'heute' : n === 1 ? 'morgen'
-  : n < 0 ? `seit ${plural(-n, 'Tag', 'Tagen')} überfällig` : `in ${n} Tagen`);
+  : n < 0 ? `seit ${tiempoPasado(-n)} überfällig` : `in ${n} Tagen`);
 
 // Una fila de las de llamar: el contrato, quién lo tiene, el contacto y qué hacer con él.
 function filaLlamar(it, { fecha, cerca, pil, partes = [], conDescartar = true }) {
@@ -220,13 +228,30 @@ function filaLlamar(it, { fecha, cerca, pil, partes = [], conDescartar = true })
     const b = crear('button', 'boton-sec', 'Verwerfen');
     b.type = 'button';
     b.title = 'Nicht mehr vorschlagen. Unter „Vertragsenden“ holst du es mit „Verworfene anzeigen“ zurück';
-    b.addEventListener('click', async () => {
-      if (await guardarProspeccion(it.clave, { estado: 'descartado' })) cargarHoy();
-    });
+    b.addEventListener('click', () => descartarEnHoy(it));
     acciones.appendChild(b);
   }
   cuerpo.appendChild(acciones);
   return fila;
+}
+
+// La fila desaparece al pulsar: sin decir qué ha pasado, un clic de más se llevaba un
+// contrato sin que se supiera cuál.
+async function descartarEnHoy(it) {
+  const antes = (it.prospeccion && it.prospeccion.estado) || 'pendiente';
+  if (!(await guardarProspeccion(it.clave, { estado: 'descartado' }))) {
+    avisarLote('Nicht gespeichert: Der Radar hat nicht geantwortet.');
+    return;
+  }
+  avisarLote(`Verworfen: „${recortar(objetoLegible(it.objeto), 60)}“`, async () => {
+    if (!(await guardarProspeccion(it.clave, { estado: antes }))) {
+      avisarLote(SIN_DESHACER);
+      return;
+    }
+    avisarToast('Rückgängig gemacht: Der Vertrag steht wieder unter „Heute“.');
+    if (vistaActual === 'hoy') cargarHoy();
+  });
+  cargarHoy();
 }
 
 const MES_CORTO = (iso) => MESES_CORTOS[Number(iso.slice(5, 7)) - 1];
@@ -242,8 +267,11 @@ function filaRelicitacion(it) {
   const fiable = `Zuverlässigkeit ${ETIQUETA_CONFIANZA[r.confianza] || r.confianza}`;
   const pil = pildora(fiable, { clase: 'renueva espera' });
   conExplicacion(pil, fiable, `${r.motivo}. ${TEXTO_CONFIANZA[r.confianza] || ''}`);
-  return filaLlamar(it, { fecha: ventanaRelicitacion(r), cerca: !r.retrasada, pil,
+  const fila = filaLlamar(it, { fecha: ventanaRelicitacion(r), cerca: !r.retrasada, pil,
     partes: [it.fecha_fin && `endet am ${fmtFecha(it.fecha_fin)}`] });
+  // Puede ser la renovación: hay que verlo antes de llamar por un pliego que ya salió.
+  if (it.renovacion) fila.querySelector('.detalle').append(' ', pildoraRenovacion(it.renovacion));
+  return fila;
 }
 
 // Un cambio o una adjudicación de lo que sigues. `visto_en` solo lo lleva lo ya confirmado.
@@ -262,10 +290,22 @@ function filaCambio(a) {
   });
 }
 
-function bloqueHoy(titulo, pregunta, ancla, filas, vacio, tope = 5) {
+function bloqueHoy(titulo, pregunta, ancla, filas, opciones = {}) {
   const el = bloqueAnalitica(titulo, pregunta, ancla);
-  if (filas.length) plegable(el, filas, { tope });
-  else nota(el, vacio);
+  plegable(el, filas, { tope: 5, ...opciones });
+  return el;
+}
+
+// Un apartado sin nada: una línea que se abre con la explicación. Con su tarjeta entera,
+// tres vacíos seguidos dejaban los pliegos —lo que sí había que mirar— fuera de la pantalla.
+// Conserva el id: la cifra de arriba sigue llevando a él, y al llegar lo abre (`irAAncla`).
+function bloqueHoyVacio(titulo, pregunta, ancla, vacio, corto = 'keine') {
+  const el = crear('details', 'bloque bloque-plegado');
+  el.id = `bloque-${ancla}`;
+  const linea = crear('summary');
+  linea.append(crear('h3', '', titulo), crear('span', 'bloque-alcance', corto));
+  el.append(linea, crear('p', 'pregunta', pregunta));
+  nota(el, vacio);
   return el;
 }
 
@@ -288,13 +328,15 @@ async function cargarHoy() {
   }
   const tocan = d.llamadas.filter((ll) => ll.dias <= 0).length;
   const cambios = [...d.cambios, ...d.adjudicaciones];
+  const plazos = d.cierran.length + d.cierran_sin_revisar.length;
 
   const cifras = crear('div', 'kpis');
   for (const [n, etiqueta, ancla, urgente] of [
     // «Neuvergaben» y no «Neuausschreibungen», que no cabe en la columna más estrecha.
     [tocan, 'Anrufe für heute', 'hoy-llamadas', true],
     [cambios.length, 'neue Änderungen', 'hoy-cambios', true],
-    [d.cierran.length, `Fristen in ${d.dias_cierran} Tagen`, 'hoy-cierran', true],
+    [plazos, `Fristen in ${d.dias_cierran} Tagen`,
+      d.cierran.length || !plazos ? 'hoy-cierran' : 'hoy-cierran-ungeprueft', true],
     [d.relicitaciones.length, 'baldige Neuvergaben', 'hoy-caer', false],
     [d.retrasadas.length, 'überfällige Neuvergaben', 'hoy-retraso', false],
     [d.sda_sin_decidir, 'DBS zu entscheiden', '', false],
@@ -306,40 +348,66 @@ async function cargarHoy() {
     b.appendChild(crear('div', 't', etiqueta));
     b.addEventListener('click', () => {
       if (ancla) irAAncla(ancla);
-      else mostrarVista(etiqueta.startsWith('DBS') ? 'sda' : 'bandeja');
+      else if (etiqueta.startsWith('DBS')) mostrarVista('sda');
+      else irAPorRevisar();
     });
     cifras.appendChild(b);
   }
   cont.appendChild(cifras);
 
-  const llamadas = bloqueHoy('Vorgemerkte Anrufe',
+  // Lo que tiene algo va delante y en este orden; lo vacío, plegado y al final.
+  const conAlgo = [];
+  const vacios = [];
+  const apartado = (titulo, pregunta, ancla, filas, vacio, opciones, corto) => {
+    if (filas.length) conAlgo.push(bloqueHoy(titulo, pregunta, ancla, filas, opciones));
+    else vacios.push(bloqueHoyVacio(titulo, pregunta, ancla, vacio, corto));
+  };
+
+  const despues = d.llamadas_despues
+    ? plural(d.llamadas_despues, 'späterer Anruf', 'spätere Anrufe') : '';
+  apartado('Vorgemerkte Anrufe',
     'Überfällige, heutige und die der nächsten sieben Tage', 'hoy-llamadas',
     d.llamadas.map((ll) => filaLlamar(ll, { fecha: ll.llamar_el, cerca: ll.dias <= 0,
       pil: pildora(CUANDO_LLAMAR(ll.dias), { clase: `renueva ${ll.dias <= 0 ? 'cambia' : 'espera'}` }),
       conDescartar: false })),
-    'Keine. Wähle bei „Wieder anrufen“ einen Tag – hier unten oder unter „Vertragsenden“ –, ' +
-    'und du wirst rechtzeitig erinnert.');
-  if (d.llamadas_despues) {
-    nota(llamadas, `Dazu ${plural(d.llamadas_despues, 'späterer Anruf', 'spätere Anrufe')}.`);
+    'Wähle bei „Wieder anrufen“ einen Tag – bei einem Vertrag auf dieser Seite oder unter ' +
+    '„Vertragsenden“ –, und du wirst rechtzeitig erinnert.', {}, despues || 'keine');
+  if (despues && d.llamadas.length) nota(conAlgo[0], `Dazu ${despues}.`);
+  apartado('Was sich bei Beobachtetem geändert hat',
+    `Fristen, Unterlagen und Zuschläge der letzten ${d.dias_cambios} Tage`, 'hoy-cambios',
+    [...cambios, ...d.recientes].map(filaCambio), 'Nichts in diesem Zeitraum.', {}, 'nichts');
+  apartado('Fristen, die bald enden',
+    `Beobachtetes und Abgegebenes mit Frist in den nächsten ${d.dias_cierran} Tagen`, 'hoy-cierran',
+    d.cierran.map((it) => tarjeta(it)), 'Bei Beobachtetem endet in diesen Tagen keine Frist.',
+    { tope: FILAS_A_LA_VISTA, clase: 'lista' });
+  // Estos dos solo salen si tienen algo: vacíos no hay nada que explicar.
+  if (d.cierran_sin_revisar.length) {
+    conAlgo.push(bloqueHoy('Ungeprüft, und die Frist endet bald',
+      `Laufende Ausschreibungen mit Frist in den nächsten ${d.dias_cierran} Tagen, die du noch nicht geprüft hast`,
+      'hoy-cierran-ungeprueft', d.cierran_sin_revisar.map((it) => tarjeta(it)),
+      { tope: FILAS_A_LA_VISTA, clase: 'lista' }));
   }
-
-  cont.append(
-    llamadas,
-    bloqueHoy('Was sich bei Beobachtetem geändert hat',
-      `Fristen, Unterlagen und Zuschläge der letzten ${d.dias_cambios} Tage`, 'hoy-cambios',
-      [...cambios, ...d.recientes].map(filaCambio), 'Nichts in diesem Zeitraum.'));
-  const cierran = bloqueAnalitica('Fristen, die bald enden',
-    `Beobachtetes und Abgegebenes mit Frist in den nächsten ${d.dias_cierran} Tagen`, 'hoy-cierran');
-  if (d.cierran.length) plegable(cierran, d.cierran.map((it) => tarjeta(it)), { clase: 'lista' });
-  else nota(cierran, 'Bei Beobachtetem endet in diesen Tagen keine Frist.');
-  cont.append(
-    cierran,
-    bloqueHoy('Baldige Neuausschreibungen',
-      'Wiederkehrende Verträge, die jetzt oder in den nächsten zwei Monaten neu ausgeschrieben werden müssten: der richtige Moment für einen Anruf',
-      'hoy-caer', d.relicitaciones.map(filaRelicitacion), 'Keine in den nächsten zwei Monaten.'),
-    bloqueHoy('Überfällige Neuausschreibungen',
-      'Sie hätten schon erscheinen müssen. Entweder kommen sie bald, oder der Vertrag wurde verlängert: Ein Anruf klärt das',
-      'hoy-retraso', d.retrasadas.map(filaRelicitacion), 'Keine.', 8));
+  if (d.mejores_sin_revisar.length) {
+    const mejores = bloqueHoy('Beste ungeprüfte Treffer',
+      `Was von den ${plazos ? 'übrigen ' : ''}laufenden Ausschreibungen am besten zu deinen Suchprofilen passt`,
+      'hoy-mejores', d.mejores_sin_revisar.map((it) => tarjeta(it)), { clase: 'lista' });
+    const todas = crear('button', 'boton-sec',
+      `Alle ${fmtEntero(d.por_revisar)} ungeprüften im Posteingang`);
+    todas.type = 'button';
+    todas.addEventListener('click', irAPorRevisar);
+    mejores.appendChild(todas);
+    conAlgo.push(mejores);
+  }
+  apartado('Baldige Neuausschreibungen',
+    'Wiederkehrende Verträge, die jetzt oder in den nächsten zwei Monaten neu ausgeschrieben werden müssten: der richtige Moment für einen Anruf',
+    'hoy-caer', d.relicitaciones.map(filaRelicitacion), 'Keine in den nächsten zwei Monaten.');
+  apartado('Überfällige Neuausschreibungen',
+    'Sie hätten schon erscheinen müssen. Entweder kommen sie bald, oder der Vertrag wurde verlängert: ' +
+    'Ein Anruf klärt das. Hat die Vergabestelle danach etwas veröffentlicht, sieh zuerst dort nach: ' +
+    'Das könnte die Neuausschreibung sein',
+    'hoy-retraso', d.retrasadas.map(filaRelicitacion), 'Keine erwartete Neuausschreibung ist überfällig.',
+    { tope: 8 });
+  cont.append(...conAlgo, ...vacios);
   if (vistaActual === 'hoy') $('cuerpo').scrollTop = altura;
 }
 

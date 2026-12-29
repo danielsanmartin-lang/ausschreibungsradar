@@ -57,6 +57,24 @@ def _clases_del_js() -> set[str]:
     return clases
 
 
+def _funcion(nombre: str) -> str:
+    """El cuerpo de una función de nivel superior de la interfaz."""
+    return re.split(rf"\nfunction {nombre}\(|\nasync function {nombre}\(", JS)[1].split("\n}\n", 1)[0]
+
+
+class TestHoy(unittest.TestCase):
+    def test_lo_vacio_va_plegado_y_al_final(self):
+        self.assertIn("cont.append(...conAlgo, ...vacios)", _funcion("cargarHoy"))
+        vacio = _funcion("bloqueHoyVacio")
+        self.assertIn("crear('details'", vacio)
+        # Las cifras de arriba llevan a su apartado por el id, esté lleno o vacío, y lo abren.
+        self.assertIn("el.id = `bloque-${ancla}`", vacio)
+        self.assertIn("destino.open = true", _funcion("irAAncla"))
+
+    def test_enlaza_lo_que_se_publico_despues(self):
+        self.assertIn("pildoraRenovacion(it.renovacion)", _funcion("filaRelicitacion"))
+
+
 class TestIds(unittest.TestCase):
     def test_todo_id_que_busca_la_interfaz_existe(self):
         pedidos = set(re.findall(r"\$\('([\w-]+)'\)", JS))
@@ -219,6 +237,83 @@ def _nivel_superior(texto: str) -> list:
     son comentario ni el cierre o la continuación de una expresión de varias líneas."""
     return [linea for linea in texto.splitlines()
             if linea and not linea[0].isspace() and linea[0] not in "/}])'`*"]
+
+
+class TestAlineacion(unittest.TestCase):
+    """Lo que hace que las cifras de una fila queden a la misma altura y en su columna."""
+
+    def _regla(self, selector: str) -> str:
+        reglas = re.findall(rf"(?:^|\}})\s*{re.escape(selector)}\s*\{{([^}}]*)\}}",
+                            CSS_SIN_COMENTARIOS)
+        self.assertTrue(reglas, f"no hay regla para {selector}")
+        return " ".join(reglas)
+
+    def test_la_cifra_va_abajo_aunque_la_etiqueta_ocupe_dos_lineas(self):
+        self.assertRegex(self._regla(".kpi .n"), r"margin-top:\s*auto")
+
+    def test_las_columnas_de_empresas_y_organismos_tienen_ancho_fijo(self):
+        for selector in (".fila-empresa .cifras > span:last-child",
+                         ".fila-empresa .cifras > span:not(:last-child)",
+                         ".fila-organismo .cifras > span"):
+            with self.subTest(selector):
+                self.assertRegex(self._regla(selector), r"min-width:\s*\d+px")
+
+    def test_la_pildora_no_corta_los_rabos_de_las_letras(self):
+        self.assertRegex(self._regla(".pill > span"), r"line-height:\s*20px")
+
+
+def _luminancia(rgb) -> float:
+    canales = [v / 255 for v in rgb]
+    canales = [v / 12.92 if v <= .03928 else ((v + .055) / 1.055) ** 2.4 for v in canales]
+    return sum(p * v for p, v in zip((.2126, .7152, .0722), canales))
+
+
+def _contraste(a, b) -> float:
+    a, b = sorted((_luminancia(a), _luminancia(b)), reverse=True)
+    return (a + .05) / (b + .05)
+
+
+class TestContraste(unittest.TestCase):
+    """El gris pequeño, en claro: con 2,6:1 no se leían ni las etiquetas de las cifras."""
+
+    CLARO = re.search(r":root\s*\{(.*?)\}", CSS_SIN_COMENTARIOS, re.S).group(1)
+
+    def _color(self, nombre: str, fondo=(255, 255, 255)) -> tuple:
+        valor = re.search(rf"--{nombre}:\s*([^;]+);", self.CLARO).group(1).strip()
+        if valor.startswith("#"):
+            return tuple(int(valor[i:i + 2], 16) for i in (1, 3, 5))
+        *rgb, alfa = map(float, re.findall(r"[\d.]+", valor))
+        return tuple(c * alfa + f * (1 - alfa) for c, f in zip(rgb, fondo))
+
+    def test_los_grises_pequenos_se_leen_sobre_todos_los_fondos(self):
+        lateral = self._color("lateral")
+        fondos = {"blanco": (255, 255, 255), "cifras": self._color("relleno"),
+                  "barra lateral": lateral, "pestaña activa": self._color("activo"),
+                  "relleno en la barra": self._color("relleno", lateral)}
+        for gris in ("texto-ter", "texto-grafica"):
+            for donde, fondo in fondos.items():
+                with self.subTest(gris=gris, donde=donde):
+                    self.assertGreaterEqual(_contraste(self._color(gris), fondo), 4.5)
+
+    def test_impreso_es_el_mismo(self):
+        self.assertEqual(CSS_SIN_COMENTARIOS.count(
+            re.search(r"--texto-ter:[^;]+;", self.CLARO).group(0)), 2)
+
+
+class TestTextos(unittest.TestCase):
+    def test_no_se_pide_nada_en_el_terminal(self):
+        """Quien se baja la aplicación no tiene `radar.py`: la historia la carga ella sola."""
+        for nombre, texto in JS_POR_FICHERO.items():
+            sin_comentarios = re.sub(r"^\s*//.*$", "", texto, flags=re.M)
+            self.assertNotRegex(sin_comentarios, r"python3|radar\.py|Terminal", nombre)
+
+    def test_descartar_en_heute_se_puede_deshacer(self):
+        cuerpo = _funcion("descartarEnHoy")
+        self.assertRegex(cuerpo, r"avisarLote\(`Verworfen: [^`]*`, async")
+        self.assertIn("estado: antes", cuerpo)
+
+    def test_la_barra_lateral_cuenta_lo_que_queda_por_mirar(self):
+        self.assertIn("$('cuenta-bandeja').textContent = d.por_revisar", JS)
 
 
 class TestScripts(unittest.TestCase):

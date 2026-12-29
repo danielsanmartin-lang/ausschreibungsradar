@@ -21,6 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 from radar import consultas, db
+from radar.matching import MOTIVO_AMBIGUO, MOTIVO_FUERTE
 from radar.model import (
     ESTADO_ADJUDICADA, ESTADO_ANULADA, ESTADO_PREVIO, ESTADO_RESUELTA, Licitacion,
 )
@@ -99,10 +100,11 @@ DIA = date(2026, 10, 15)
 class TestEvolucion(Base):
     def setUp(self):
         super().setUp()
-        # Fija el corte: hasta dónde llegan los datos.
-        p = mock.patch("radar.consultas._analitica._corte_de_datos", return_value="2026-10-15")
-        p.start()
-        self.addCleanup(p.stop)
+        # Fija desde dónde y hasta dónde llegan los datos.
+        for nombre, valor in (("_corte_de_datos", "2026-10-15"), ("_cobertura_desde", "2025-01")):
+            p = mock.patch(f"radar.consultas._analitica.{nombre}", return_value=valor)
+            p.start()
+            self.addCleanup(p.stop)
 
     def evolucion(self, hoy=DIA):
         return consultas._bloque_evolucion(self.con, consultas.Ambito(), hoy)
@@ -162,6 +164,23 @@ class TestEvolucion(Base):
         self.assertEqual(self.anio(e, "expedientes", 2027)["valor"], 0)
         self.assertEqual(self.anio(e, "expedientes", 2026)["valor"], 0)
 
+    def test_no_se_compara_con_un_anio_a_medio_cargar(self):
+        """De 2024 hay cuatro sueltos de diciembre: la banda de «entre el peor y el mejor año»
+        bajaba a cero de enero a noviembre, como si antes no se publicara nada."""
+        self.tanda("a", 30, 100_000, fecha_publicacion="2024-03-01")
+        self.tanda("b", 30, 50_000, fecha_publicacion="2025-03-01")
+        self.tanda("c", 30, 50_000, fecha_publicacion="2026-03-01")
+        e = self.evolucion()
+        self.assertEqual({m["anio"]: m["completo"] for m in e["por_mes"]},
+                         {2024: False, 2025: True, 2026: True})
+        for clave in ("importe", "expedientes"):
+            self.assertIsNone(self.anio(e, clave, 2024)["valor"], clave)
+            self.assertIsNotNone(self.anio(e, clave, 2025)["valor"], clave)
+        # Contra un año incompleto ningún cambio es firme, por grande que sea.
+        e = self.evolucion(date(2025, 10, 15))
+        self.assertFalse(e["comparado"]["importe"]["firme"])
+        self.assertFalse(e["comparado"]["expedientes"]["firme"])
+
     def test_no_depende_del_rango_y_se_calcula_una_vez(self):
         self.alta("uno", fecha_publicacion=f"{HOY.year}-01-02")
         with mock.patch("radar.consultas._analitica._bloque_evolucion",
@@ -170,6 +189,17 @@ class TestEvolucion(Base):
             b = consultas.analitica(self.con, desde="2024-01")
         self.assertEqual(calcula.call_count, 1)
         self.assertIs(a["evolucion"], b["evolucion"])
+
+
+class TestCobertura(Base):
+    def test_unos_anuncios_sueltos_no_son_un_mes_cargado(self):
+        self.assertIsNone(consultas._cobertura_desde(self.con))
+        for i in range(2):
+            self.alta(f"suelto{i}", fecha_publicacion=f"2024-0{i + 5}-10")
+        for mes in ("2025-01", "2025-02", "2025-03"):
+            for i in range(12):
+                self.alta(f"{mes}-{i}", fecha_publicacion=f"{mes}-10")
+        self.assertEqual(consultas._cobertura_desde(self.con), "2025-01")
 
 
 class TestTitulares(unittest.TestCase):
@@ -268,6 +298,34 @@ class TestRenovacionesPorMes(Base):
         mes = next(m for m in meses if m["mes"] == fin.strftime("%Y-%m"))
         self.assertEqual(mes["contratos"], 2)
         self.assertEqual({i["empresa"] for i in mes["incumbentes"]}, {"Incumbente AG", "Otra GMBH"})
+
+    def test_la_auswertung_cuenta_lo_mismo_que_la_lista(self):
+        """Decía «15 en 6 meses» encima del botón que lleva a una lista de 9: contaba también
+        lo de encaje dudoso y lo descartado, que en la lista van aparte."""
+        fuerte = MOTIVO_FUERTE + '"sensibilisierung cybersicherheit"'
+        ambiguo = MOTIVO_AMBIGUO + '"schulung"'
+        fin = hace(-60)
+        for ide, motivo in (("claro", fuerte), ("fuera", fuerte), ("tarde", fuerte),
+                            ("dudoso", ambiguo)):
+            lic = self.alta(ide, adjudicatario="Incumbente AG",
+                            objeto="Schulung" if ide == "dudoso"
+                            else "Sensibilisierung Cybersicherheit",
+                            fecha_fin_prevista=hace(-250) if ide == "tarde" else fin)
+            self.con.execute("UPDATE matches SET motivo = ? WHERE licitacion_id = ?", (motivo, lic))
+        self.con.commit()
+
+        def cifras():
+            lista = consultas.vencimientos(self.con, meses=6)
+            r = consultas.analitica(self.con)["renovaciones"]
+            self.assertEqual(sum(m["contratos"] for m in r["por_mes"]),
+                             sum(m["contratos"] for m in lista["por_mes"]))
+            return lista["total"], r["expedientes"], r["con_incumbente"]
+
+        self.assertEqual(consultas.vencimientos(self.con, meses=6)["dudosos_total"], 1)
+        self.assertEqual(cifras(), (2, 2, 2))
+        # Descartar cuenta al momento, aunque la Analítica se recuerde entre peticiones.
+        consultas.fijar_prospeccion(self.con, "g-fuera", estado="descartado")
+        self.assertEqual(cifras(), (1, 1, 1))
 
 
 class TestConsultas(Base):

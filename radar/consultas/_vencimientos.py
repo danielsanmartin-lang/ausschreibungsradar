@@ -5,7 +5,7 @@ prospección y el calendario de renovaciones.
 from __future__ import annotations
 
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from .. import db
 from ..matching import encaje_de, ENCAJE_DUDOSO, ORDEN_ENCAJE
@@ -148,12 +148,14 @@ def _clave_organo(e: dict) -> str:
     return normalizar(e.get("organo") or "") or e.get("nif_organo") or ""
 
 
-def _marcar_renovaciones(expedientes: list[dict]) -> None:
+def _marcar_renovaciones(expedientes: list[dict], dias_minimos: int = 0) -> None:
     """Lo primero que el MISMO órgano ha publicado después, en tus perfiles.
 
     No se usa para quitar nada de la lista —un órgano con dos contratos distintos en el
     mismo perfil daría falsos «ya renovado»—, sino para decirlo en la tarjeta y que se
-    vea de un vistazo si la renovación ya ha salido.
+    vea de un vistazo si la renovación ya ha salido. Con `dias_minimos`, solo lo publicado
+    al menos esos días después: lo de unas semanas más tarde es otro contrato, no la
+    renovación de este.
     """
     por_organo: dict[str, list[dict]] = {}
     for e in expedientes:
@@ -166,8 +168,11 @@ def _marcar_renovaciones(expedientes: list[dict]) -> None:
         if not e["primera_publicacion"]:
             continue
         perfiles = set(e["perfil"].split(","))
+        desde = (date.fromisoformat(e["primera_publicacion"][:10])
+                 + timedelta(days=dias_minimos)).isoformat()
         for otro in por_organo.get(_clave_organo(e), []):
             if (otro["primera_publicacion"] > e["primera_publicacion"]
+                    and otro["primera_publicacion"][:10] >= desde
                     and perfiles & set(otro["perfil"].split(","))):
                 e["renovacion"] = {"id": otro["id"], "objeto": otro["objeto"],
                                    "publicada": otro["primera_publicacion"]}
@@ -226,6 +231,8 @@ def vencimientos(con: sqlite3.Connection, *, meses: int = 6, limite: int = 200,
         raise ValueError(f"Ungültige Sortierung: {orden}. Erlaubt: {', '.join(ORDENES_VENCIMIENTOS)}")
     ambito = Ambito.de(perfil=perfil, land=land)
     expedientes = _expedientes_prospeccion(con, ambito.perfil, ambito.land)
+    # Antes de filtrar por texto o por partner: es la foto del ámbito entero.
+    por_mes = vencimientos_por_mes(con, ambito, expedientes=expedientes)
     # Las renovaciones se buscan antes de filtrar: «después publicó» tiene que mirar todo
     # lo del órgano, no solo lo que casa con la búsqueda.
     _marcar_renovaciones(expedientes)
@@ -309,7 +316,7 @@ def vencimientos(con: sqlite3.Connection, *, meses: int = 6, limite: int = 200,
                             if e["fecha_fin"][:10] <= limites[m])}
             for m in VENTANAS_VENCIMIENTO
         ],
-        "por_mes": vencimientos_por_mes(con, ambito),
+        "por_mes": por_mes,
         "vencidos": vencidos[:limite_apartados],
         "vencidos_total": len(vencidos),
         "meses_vencidos": MESES_VENCIDOS,
@@ -409,9 +416,31 @@ MESES_CALENDARIO_RENOVACIONES = 12
 INCUMBENTES_POR_MES = 3
 
 
-def _filas_vencimientos_por_mes(con, ambito: "Ambito | None", meses: int) -> list:
-    """Cada expediente que acaba dentro de los próximos `meses`, con su fin más tardío
-    (`fin`, el mes; `fin_dia`, la fecha) y un incumbente."""
+def _filas_vencimientos_por_mes(con, ambito: "Ambito | None", meses: int,
+                                expedientes: "list[dict] | None" = None) -> list:
+    """Cada expediente que acaba dentro de los próximos `meses`, con su fin (`fin`, el mes;
+    `fin_dia`, la fecha) y un incumbente.
+
+    Con tus perfiles sale de los MISMOS expedientes que la lista de Vencimientos, sin los
+    de encaje dudoso ni los descartados, que allí van aparte. Tenía su propia consulta y
+    la Analítica decía «15 en seis meses» encima de un botón que llevaba a una lista de 9.
+    `expedientes` son los de `_expedientes_prospeccion`, si quien llama ya los tiene.
+
+    De una temática del mercado no hay lista ni encaje: se cuenta todo.
+    """
+    if ambito is None or not ambito.mercado:
+        if expedientes is None:
+            expedientes = _expedientes_prospeccion(
+                con, ambito.perfil if ambito else None, ambito.land if ambito else None)
+        hoy, limite = con.execute("SELECT date('now'), date('now', ?)",
+                                  (f"+{int(meses)} months",)).fetchone()
+        return [
+            {"g": e["clave"], "fin": e["fecha_fin"][:7], "fin_dia": e["fecha_fin"][:10],
+             "inc": e["adjudicatario"]}
+            for e in expedientes
+            if e["fecha_fin"] and hoy <= e["fecha_fin"][:10] <= limite
+            and e["prospeccion"]["estado"] != "descartado" and not en_dudosos(e)
+        ]
     entrada, params = _entrada_expedientes(ambito)
     return [
         {"g": f["g"], "fin": (f["fin_dia"] or "")[:7] or None, "fin_dia": f["fin_dia"],
@@ -427,16 +456,17 @@ def _filas_vencimientos_por_mes(con, ambito: "Ambito | None", meses: int) -> lis
 
 
 def vencimientos_por_mes(con: sqlite3.Connection, ambito: "Ambito | None" = None,
-                         meses: int = MESES_CALENDARIO_RENOVACIONES) -> list[dict]:
+                         meses: int = MESES_CALENDARIO_RENOVACIONES,
+                         expedientes: "list[dict] | None" = None) -> list[dict]:
     """El calendario de renovaciones: cuántos contratos acaban cada uno de los próximos
     meses, y de quién son.
 
-    Uno por EXPEDIENTE, con su fin más tardío: un contrato con prórroga publicada no
-    vence dos veces. Los doce meses salen siempre, también los vacíos, porque un mes sin
+    Uno por EXPEDIENTE, con un solo fin: un contrato con prórroga publicada no vence dos
+    veces. Los doce meses salen siempre, también los vacíos, porque un mes sin
     nada que renovar también es una respuesta. Sin suma de importes por el mismo motivo
     que el resto de la Analítica.
     """
-    filas = _filas_vencimientos_por_mes(con, ambito, meses)
+    filas = _filas_vencimientos_por_mes(con, ambito, meses, expedientes)
     hoy = date.today()
     calendario = []
     for i in range(meses):

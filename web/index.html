@@ -267,7 +267,7 @@
 
         <p class="lateral-seccion">Ausschreibungen</p>
         <button class="tab" role="tab" aria-selected="false" aria-controls="vista-bandeja"
-                data-vista="bandeja"><span class="tab-ico tono-acento"><svg class="ico" aria-hidden="true"><use href="#ico-bandeja"/></svg></span><span class="tab-txt">Posteingang</span><span class="cuenta" id="cuenta-bandeja" title="ungeprüft"></span></button>
+                data-vista="bandeja"><span class="tab-ico tono-acento"><svg class="ico" aria-hidden="true"><use href="#ico-bandeja"/></svg></span><span class="tab-txt">Posteingang</span><span class="cuenta" id="cuenta-bandeja" title="laufend, ungeprüft"></span></button>
         <!-- «N nuevas desde tu última visita», colgando de la Bandeja porque es un filtro
              de ella y no una vista aparte. Lo rellena `cargarResumen()`. -->
         <button class="tab novedades" id="tab-novedades" hidden></button>
@@ -882,8 +882,9 @@
     </aside>
   </div>
 
-  <!-- Lo que acaba de hacer «Ungeprüfte aufräumen», con la forma de volver atrás. Abajo y
-       flotando, porque se puede estar en cualquier punto de la lista. -->
+  <!-- Lo que se acaba de hacer («Ungeprüfte aufräumen», o «Verwerfen» en «Heute»), con la
+       forma de volver atrás. Abajo y flotando, porque se puede estar en cualquier punto de la
+       lista. -->
   <div id="lote-aviso" class="lote-aviso" role="status" hidden>
     <span id="lote-aviso-txt"></span>
     <button id="lote-deshacer" class="boton-sec">Rückgängig</button>

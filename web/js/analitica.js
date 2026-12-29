@@ -36,6 +36,7 @@ function irAAncla(ancla, { esBloque = true } = {}) {
   if (!destino) return;
   const capitulo = destino.closest('.capitulo');
   if (capitulo && capitulo.hidden) abrirCapitulo(capitulo.id);
+  if (destino.tagName === 'DETAILS') destino.open = true;  // un apartado vacío de «Heute»
   const cuerpo = $('cuerpo');
   const barra = $('analitica-barra');
   const margen = barra ? barra.offsetHeight + 12 : 16;
@@ -51,7 +52,9 @@ function irAAncla(ancla, { esBloque = true } = {}) {
 // Doce meses de este año sobre la banda de los anteriores. Los años son siempre los mismos,
 // mire el periodo que mire la pestaña: con «2026» elegido no habría con qué comparar.
 function pintarRitmo(e, d) {
-  const previos = e.por_mes.filter((a) => a.anio < e.anio && a.meses.some(Boolean));
+  // Solo años cargados enteros: de 2024 hay cuatro sueltos de diciembre, y con ellos la banda
+  // caía a cero de enero a noviembre.
+  const previos = e.por_mes.filter((a) => a.anio < e.anio && a.completo && a.meses.some(Boolean));
   const este = e.por_mes.find((a) => a.anio === e.anio).meses;
   const nombrePrevios = previos.map((a) => a.anio).join(' und ');
   const el = bloqueAnalitica('Veröffentlichungen im Jahr', previos.length
@@ -94,9 +97,9 @@ function pintarRitmo(e, d) {
   el.appendChild(lineas(puntos));
   el.appendChild(leyenda([
     { nombre: String(e.anio), clase: 'serie-1', forma: 'linea' },
-    ...(previos.length ? [{ nombre: previos.length > 1
-      ? `zwischen schwächstem und stärkstem Jahr (${nombrePrevios})` : nombrePrevios,
-      clase: 'banda' }] : []),
+    ...(previos.length > 1 ? [{ clase: 'banda',
+      nombre: `zwischen schwächstem und stärkstem Jahr (${nombrePrevios})` }] : []),
+    ...(previos.length === 1 ? [{ clase: 'serie-gris', forma: 'linea', nombre: nombrePrevios }] : []),
   ]));
   const datos = metodo(el, 'Daten anzeigen');
   if (aMedias) {
@@ -839,7 +842,6 @@ const minusculaInicial = (texto) => texto.charAt(0).toLowerCase() + texto.slice(
 function irDesdeCartera(etiqueta, params, { vivas = false, orden = null, estado = '' } = {}) {
   kpiActivo = null;
   cierranEnDias = '';
-  sinVencidas = '';
   soloNovedades = false;
   $('tab-novedades').classList.remove('activo');
   ponerConPlazo(false);

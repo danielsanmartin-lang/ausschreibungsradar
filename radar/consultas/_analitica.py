@@ -15,7 +15,7 @@ from ._comun import (nombre_de_empresa, _codigos_cpv, _condicion_viva, _division
                      empresas_en, normalizar_empresa)
 from ._bandeja import _tarjetas, fase_de, FASES_CARTERA
 from ._empresas import _ranking_empresas
-from ._vencimientos import EN_VENTANA, vencimientos_por_mes
+from ._vencimientos import _filas_vencimientos_por_mes, vencimientos_por_mes
 from ._quien_repite import bloque_incumbentes
 
 
@@ -222,6 +222,32 @@ def _corte_de_datos(con) -> str | None:
     return con.execute(
         "SELECT MAX(fecha_publicacion) FROM licitaciones"
         " WHERE fecha_publicacion <= date('now', '+1 day')").fetchone()[0]
+
+
+# Con menos de esta parte de un mes normal, un mes no cuenta como cargado.
+PARTE_DE_UN_MES_NORMAL = 0.25
+
+
+def _cobertura_desde(con) -> str | None:
+    """El primer mes ('AAAA-MM') cargado de verdad: el primero que llega a una parte
+    razonable de lo que trae un mes normal.
+
+    La primera publicación a secas no sirve. La carga inicial empieza en enero de 2025,
+    pero trae sueltos los anuncios viejos de contratos que siguen vivos: 1.247 de diciembre
+    de 2024 y 74 de julio, contra unos 24.000 de cualquier mes de después. Con ellos 2024
+    parecía un año con datos, y comparar con él decía que antes no se publicaba nada.
+
+    De toda la base y no del ámbito, por lo mismo que `_corte_de_datos`: lo cargado empieza
+    donde empieza para todos, y en un perfil pequeño un mes sin nada es un dato.
+    """
+    meses = con.execute(
+        "SELECT substr(fecha_publicacion, 1, 7) AS mes, COUNT(*) AS n FROM licitaciones"
+        " WHERE fecha_publicacion >= ? AND fecha_publicacion <= date('now', '+1 day')"
+        " GROUP BY 1 ORDER BY 1", (f"{CUOTA_DESDE}-01",)).fetchall()
+    if not meses:
+        return None
+    normal = _mediana(sorted(f["n"] for f in meses))
+    return next(f["mes"] for f in meses if f["n"] >= PARTE_DE_UN_MES_NORMAL * normal)
 
 
 def _filas_calendario(con, ambito, desde, hasta) -> list:
@@ -455,7 +481,8 @@ def _bloque_renovaciones(con, ambito) -> dict:
     Es el momento comercial bueno: cuando el contrato del incumbente se está acabando y
     todavía no hay pliego que discutir. Aquí solo va el RECUENTO —la lista ya existe en la
     pestaña Vencimientos, con su tarjeta y sus botones de ventana—: la Analítica dice
-    cuánto hay, Vencimientos dice cuáles.
+    cuánto hay, Vencimientos dice cuáles. Por eso cuenta las mismas filas que ella
+    (`_filas_vencimientos_por_mes`): el botón de esta tarjeta lleva allí.
 
     Sin importe a propósito: es una suma, y las sumas de esta base arrastran un 10% de
     duplicados entre fuentes. Lo que cuenta aquí son puertas a las que llamar.
@@ -463,14 +490,8 @@ def _bloque_renovaciones(con, ambito) -> dict:
     Ignora el rango temporal de la pestaña, porque «vence en seis meses» es de AHORA:
     filtrarlo por «publicados en 2024» daría un número que no significa nada.
     """
-    entrada, params = _entrada_expedientes(ambito)
-    f = con.execute(
-        "SELECT COUNT(*) AS expedientes, COUNT(inc) AS con_incumbente FROM ("
-        f"  SELECT {_GRUPO} AS g, MAX(l.adjudicatario) AS inc"
-        f"  {entrada} AND {EN_VENTANA}"
-        "   GROUP BY g)", params + [f"+{MESES_RENOVACION} months"]
-    ).fetchone()
-    return {"expedientes": f["expedientes"], "con_incumbente": f["con_incumbente"],
+    filas = _filas_vencimientos_por_mes(con, ambito, MESES_RENOVACION)
+    return {"expedientes": len(filas), "con_incumbente": sum(1 for f in filas if f["inc"]),
             "meses": MESES_RENOVACION, "siempre_a_fecha_de_hoy": True,
             "por_mes": vencimientos_por_mes(con, ambito)}
 
@@ -1358,9 +1379,17 @@ def _bloque_evolucion(con, ambito, hoy: date) -> dict:
 
     No depende del rango de la pestaña: son siempre los mismos años, para que la curva
     signifique lo mismo se mire lo que se mire.
+
+    Solo se compara con años cargados enteros (`completo`, ver `_cobertura_desde`): de los
+    demás va el recuento, pero sin valor y sin que ningún cambio cuente como firme.
     """
     corte = min(_corte_de_datos(con) or hoy.isoformat(), hoy.isoformat())
     anio = hoy.year
+    cobertura = _cobertura_desde(con)
+
+    def completo(a: int) -> bool:
+        return cobertura is not None and cobertura <= f"{a}-01"
+
     anios = list(range(max(CUOTA_DESDE, anio - EVOLUCION_ANIOS + 1), anio + 1))
     desde = f"{anios[0]}-01"
     # Si el último dato es del año pasado, de este no hay nada: la ventana sigue siendo la
@@ -1423,13 +1452,15 @@ def _bloque_evolucion(con, ambito, hoy: date) -> dict:
             and (clave not in AL_ADJUDICAR or f"{a}-{3 * t:02d}-31" <= maduro)
         ]
         este, anterior = sorted(por_anio[anio]), sorted(por_anio.get(anio - 1, ()))
-        firme = len(este) >= MINIMO_COMPARADO and len(anterior) >= MINIMO_COMPARADO and abs(
+        firme = completo(anio - 1) and len(este) >= MINIMO_COMPARADO \
+            and len(anterior) >= MINIMO_COMPARADO and abs(
             _z_de_proporciones(sum(este), len(este), sum(anterior), len(anterior))
             if clave == "oferta_unica" else _z_de_rangos(este, anterior)) >= Z_FIRME
         comparado[clave] = {
             "firme": firme,
             "anios": [{"anio": a, "n": len(v),
-                       "valor": resumir(clave, v) if len(v) >= MINIMO_COMPARADO else None}
+                       "valor": resumir(clave, v)
+                       if len(v) >= MINIMO_COMPARADO and (a == anio or completo(a)) else None}
                       for a, v in por_anio.items()],
         }
 
@@ -1443,14 +1474,17 @@ def _bloque_evolucion(con, ambito, hoy: date) -> dict:
     antes, ahora = en_ventana.get(anio - 1, 0), en_ventana[anio]
     comparado["expedientes"] = {
         # Dos recuentos: su diferencia contra la raíz de su suma (Poisson).
-        "firme": antes + ahora > 0 and abs(ahora - antes) / (antes + ahora) ** 0.5 >= Z_FIRME,
-        "anios": [{"anio": a, "n": n, "valor": n} for a, n in en_ventana.items()],
+        "firme": completo(anio - 1) and antes + ahora > 0
+        and abs(ahora - antes) / (antes + ahora) ** 0.5 >= Z_FIRME,
+        "anios": [{"anio": a, "n": n, "valor": n if a == anio or completo(a) else None}
+                  for a, n in en_ventana.items()],
     }
     return {
         "anio": anio, "desde": desde, "hasta_dia": dia_corte, "corte": corte,
         "trimestres": [f"{a}-T{t}" for a, t in trimestres],
         "series": series, "comparado": comparado,
-        "por_mes": [{"anio": a, "meses": m} for a, m in por_mes.items()],
+        "por_mes": [{"anio": a, "meses": m, "completo": completo(a)}
+                    for a, m in por_mes.items()],
         "minimo_trimestre": MINIMO_TRIMESTRE, "minimo_comparado": MINIMO_COMPARADO,
         "siempre_los_mismos_anios": True,
     }

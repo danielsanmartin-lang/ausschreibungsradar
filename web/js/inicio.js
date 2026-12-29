@@ -15,7 +15,6 @@ for (const id of ['perfil', 'estado', 'land', 'bundesland', 'importe_min', 'orde
     if (id !== 'orden') {
       kpiActivo = null;
       cierranEnDias = '';
-      sinVencidas = '';
       for (const b of $('kpis').querySelectorAll('button.kpi')) b.classList.remove('activo');
     } else {
       try {
@@ -30,7 +29,6 @@ for (const id of ['perfil', 'estado', 'land', 'bundesland', 'importe_min', 'orde
 function alCambiarMasFiltros() {
   kpiActivo = null;
   cierranEnDias = '';
-  sinVencidas = '';
   for (const b of $('kpis').querySelectorAll('button.kpi')) b.classList.remove('activo');
   pintarBotonMasFiltros();
   cargarLista();
@@ -58,7 +56,7 @@ $('con-plazo').addEventListener('change', () => {
 });
 $('limpiar-abrir').addEventListener('click', abrirLimpiar);
 $('limpiar-cancelar').addEventListener('click', () => { $('limpiar').hidden = true; });
-$('lote-deshacer').addEventListener('click', deshacerLimpieza);
+$('lote-deshacer').addEventListener('click', deshacer);
 $('lote-cerrar').addEventListener('click', () => { $('lote-aviso').hidden = true; });
 $('mas').addEventListener('click', () => cargarLista(false));
 $('dudosas-mas').addEventListener('click', () => cargarDudosas(false));

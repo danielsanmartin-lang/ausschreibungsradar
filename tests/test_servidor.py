@@ -7,6 +7,8 @@
 - Con la base ocupada por una búsqueda, el hilo moría sin responder y la pantalla daba el
   cambio por guardado.
 - Guardar términos durante una búsqueda acababa deshecho por la propia búsqueda.
+- Al abrir la pantalla llegan veinte peticiones de golpe, y las que no cabían en la cola se
+  cortaban: sin uno de sus scripts, la aplicación se quedaba a medio cargar.
 """
 
 import http.client
@@ -194,6 +196,26 @@ class TestServidor(unittest.TestCase):
         for malo in ({}, {"perfil": "P"}, {"perfil": "P", "terminos": "x"},
                      {"perfil": "P", "terminos": [1]}):
             self.assertEqual(self.pedir("POST", ruta, malo)[0], 400)
+
+
+class TestCola(unittest.TestCase):
+    def test_las_peticiones_que_llegan_de_golpe_esperan_su_turno(self):
+        """Se conectan todas ANTES de que el servidor atienda a nadie, que es el peor caso y
+        no depende de lo rápida que sea la máquina."""
+        with tempfile.TemporaryDirectory() as d:
+            servidor = server.arrancar(0, Path(d) / "t.db")
+            self.addCleanup(servidor.server_close)
+            puerto = servidor.server_address[1]
+            clientes = []
+            for _ in range(40):
+                c = http.client.HTTPConnection("127.0.0.1", puerto, timeout=5)
+                self.addCleanup(c.close)
+                c.request("GET", "/js/comun.js")
+                clientes.append(c)
+            threading.Thread(target=servidor.serve_forever, daemon=True).start()
+            self.addCleanup(servidor.shutdown)
+            for c in clientes:
+                self.assertEqual(c.getresponse().status, 200)
 
 
 class TestConsultaFts(unittest.TestCase):
